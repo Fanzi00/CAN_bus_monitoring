@@ -22,7 +22,8 @@
     "onDebugResolve:can-monitor",
     "onView:canMonitor.watch",
     "onCommand:canMonitor.adapt",
-    "onCommand:canMonitor.diagnose"
+    "onCommand:canMonitor.diagnose",
+    "onCommand:canMonitor.startDebug"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -35,6 +36,11 @@
       {
         "command": "canMonitor.diagnose",
         "title": "CAN 监控: 检测 CAN 适配器"
+      },
+      {
+        "command": "canMonitor.startDebug",
+        "title": "CAN 监控: 启动监控调试",
+        "icon": "$(debug-start)"
       },
       {
         "command": "canMonitor.addWatch",
@@ -126,6 +132,12 @@
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "canMonitor.watch",
+        "contents": "尚未连接 CAN 监控目标。\n[启动监控调试](command:canMonitor.startDebug)\n[适配当前工程](command:canMonitor.adapt)\n适配完成后按 F5 即可像 J-Link 一样查看变量。"
+      }
+    ],
     "debuggers": [
       {
         "type": "can-monitor",

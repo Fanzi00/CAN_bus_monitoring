@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { CanDebugSession } from './dap/adapter';
 import { MonitorRegistry } from './monitor/session';
-import { adaptProject, findElf } from './project/adapt';
+import { adaptProject, findElf, pickWorkspaceFolder } from './project/adapt';
 import { diagnoseAdapter } from './project/diagnose';
 import { WatchViewProvider } from './ui/watchView';
 
@@ -42,6 +42,28 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('canMonitor.adapt', () => adaptProject(context, output)),
     vscode.commands.registerCommand('canMonitor.diagnose', () => diagnoseAdapter(context, output)),
+    vscode.commands.registerCommand('canMonitor.startDebug', async () => {
+      if (vscode.debug.activeDebugSession?.type === 'can-monitor') {
+        void vscode.commands.executeCommand('canMonitor.watch.focus');
+        return;
+      }
+      const folder = pickWorkspaceFolder();
+      if (!folder) {
+        vscode.window.showErrorMessage('CAN 监控: 请先打开工程文件夹。');
+        return;
+      }
+      await vscode.debug.startDebugging(folder, {
+        type: 'can-monitor',
+        request: 'launch',
+        name: 'CAN 变量监控 (GCAN)',
+        adapter: 'gcan',
+        bitrate: 250000,
+        channel: 0,
+        deviceType: 0,
+        pollIntervalMs: 200,
+        timeoutMs: 400
+      });
+    }),
     vscode.commands.registerCommand('canMonitor.addWatch', () => watch.addWatch()),
     vscode.commands.registerCommand('canMonitor.refresh', () => watch.refreshValues()),
     vscode.commands.registerCommand('canMonitor.clearWatch', () => watch.clear()),
