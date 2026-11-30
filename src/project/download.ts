@@ -119,6 +119,7 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry):
   status.show();
 
   let ok = false;
+  let lastPercent = -1;
   try {
     ok = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'CAN 下载固件', cancellable: true },
@@ -128,7 +129,6 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry):
             cwd: path.dirname(exe),
             windowsHide: true
           });
-          let lastPercent = -1;
           let output = '';
 
           const handle = (chunk: Buffer): void => {
@@ -163,13 +163,16 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry):
           });
         })
     );
-  } finally {
-    status.dispose();
+  } catch {
+    ok = false;
   }
 
+  // 成功/失败显示在进度条后面，保留几秒后自动隐藏。
   if (ok) {
-    void vscode.window.showInformationMessage(`CAN 下载完成: ${path.basename(firmware)}`);
+    status.text = `$(cloud-download) CAN ${progressBar(100)} 100% ✓ 成功`;
   } else {
-    void vscode.window.showErrorMessage('CAN 下载失败，请确认目标已进入 Boot 模式。');
+    const percent = Math.max(0, lastPercent);
+    status.text = `$(cloud-download) CAN ${progressBar(percent)} ${percent}% ✗ 失败`;
   }
+  setTimeout(() => status.dispose(), 6000);
 }
