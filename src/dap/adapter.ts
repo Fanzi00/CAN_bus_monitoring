@@ -305,7 +305,11 @@ export class CanDebugSession extends DebugSession {
       };
       this.sendResponse(response);
     } catch (err) {
-      this.sendErrorResponse(response, 1, (err as Error).message);
+      // 监视面板会周期刷新，失败时返回占位值而不是错误响应，避免大量超时弹窗。
+      const message = (err as Error).message;
+      this.log(`求值失败 ${args.expression}: ${message}`);
+      response.body = { result: `<${message}>`, variablesReference: 0 };
+      this.sendResponse(response);
     }
   }
 
@@ -390,7 +394,7 @@ export class CanDebugSession extends DebugSession {
     this.stopRefreshTimer();
     this.refreshTimer = setInterval(() => {
       if (!this.monitor) return;
-      this.sendEvent(new InvalidatedEvent(['variables', 'watch'], 1));
+      this.sendEvent(new InvalidatedEvent(['watch'], 1));
     }, this.refreshMs);
     this.refreshTimer.unref?.();
   }
