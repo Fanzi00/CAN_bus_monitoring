@@ -21,42 +21,15 @@ export function activate(context: vscode.ExtensionContext): void {
   status.show();
   context.subscriptions.push(status);
 
-  // 监视面板的三个操作放到状态栏，不占用调试界面。
-  const addButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
-  addButton.text = '$(add) 添加变量';
-  addButton.tooltip = 'CAN 监控: 添加监控变量';
-  addButton.command = 'canMonitor.addWatch';
-  const refreshButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
-  refreshButton.text = '$(refresh)';
-  refreshButton.tooltip = 'CAN 监控: 刷新监视值';
-  refreshButton.command = 'canMonitor.refresh';
-  const clearButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 97);
-  clearButton.text = '$(clear-all)';
-  clearButton.tooltip = 'CAN 监控: 清空监控变量';
-  clearButton.command = 'canMonitor.clearWatch';
-  const stopButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 96);
-  stopButton.text = '$(debug-stop) 停止监视';
-  stopButton.tooltip = 'CAN 监控: 停止监视并断开连接';
-  stopButton.command = 'canMonitor.disconnect';
-  context.subscriptions.push(addButton, refreshButton, clearButton, stopButton);
-
   const updateStatus = (): void => {
     if (registry.session) {
       status.text = '$(pulse) CAN: 已连接';
       status.tooltip = 'CAN 变量监控已连接，点击打开实时变量视图';
       status.command = 'canMonitor.watch.focus';
-      addButton.show();
-      refreshButton.show();
-      clearButton.show();
-      stopButton.show();
     } else {
       status.text = '$(plug) CAN 监控: 连接目标';
       status.tooltip = '连接 CAN 监控目标并开始监视变量';
       status.command = 'canMonitor.connect';
-      addButton.hide();
-      refreshButton.hide();
-      clearButton.hide();
-      stopButton.hide();
     }
   };
   updateStatus();
@@ -110,7 +83,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('canMonitor.refresh', () => watch.refreshValues()),
     vscode.commands.registerCommand('canMonitor.clearWatch', () => watch.clear()),
     vscode.commands.registerCommand('canMonitor.removeWatch', (node) => watch.removeWatch(node)),
-    vscode.commands.registerCommand('canMonitor.setValue', (node) => watch.setValue(node)),
     vscode.commands.registerCommand('canMonitor.connect', async () => {
       if (registry.session) {
         void vscode.commands.executeCommand('canMonitor.watch.focus');

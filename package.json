@@ -77,10 +77,6 @@
         "command": "canMonitor.removeWatch",
         "title": "CAN 监控: 移除监控变量",
         "icon": "$(close)"
-      },
-      {
-        "command": "canMonitor.setValue",
-        "title": "CAN 监控: 修改变量值"
       }
     ],
     "menus": {
@@ -102,22 +98,27 @@
       ],
       "view/title": [
         {
+          "command": "canMonitor.addWatch",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@1"
+        },
+        {
+          "command": "canMonitor.refresh",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@2"
+        },
+        {
           "command": "canMonitor.disconnect",
           "when": "view == canMonitor.watch",
-          "group": "navigation@0"
+          "group": "navigation@3"
         },
         {
           "command": "canMonitor.download",
           "when": "view == canMonitor.watch",
-          "group": "navigation@1"
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [
-        {
-          "command": "canMonitor.setValue",
-          "when": "view == canMonitor.watch && viewItem =~ /canVar/",
-          "group": "inline@1"
-        },
         {
           "command": "canMonitor.removeWatch",
           "when": "view == canMonitor.watch && viewItem =~ /canVar/",
@@ -146,7 +147,7 @@
     "viewsWelcome": [
       {
         "view": "canMonitor.watch",
-        "contents": "连接目标后即可实时监视变量，不会打开调试界面。\n[连接目标](command:canMonitor.connect)\n[适配当前工程](command:canMonitor.adapt)\n连接后在状态栏点“添加变量”，例如 gSysInfo[0].vBps 或 key[0]。"
+        "contents": "连接目标后即可实时监视变量，不会打开调试界面。\n[连接目标](command:canMonitor.connect)\n[适配当前工程](command:canMonitor.adapt)\n连接后点标题栏的 + 添加变量，例如 gSysInfo[0].vBps 或 key[0]。"
       }
     ],
     "debuggers": [

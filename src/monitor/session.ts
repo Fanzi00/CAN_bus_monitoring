@@ -217,11 +217,18 @@ export class MonitorSession {
     });
   }
 
+  private cacheTtl(): number {
+    // 快照轮询期间缓存要覆盖一个采样周期，避免周期边界掉回逐条 READ。
+    return this.snapshot.configured
+      ? Math.max(1000, this.options.pollIntervalMs * 4)
+      : this.options.cacheTtlMs;
+  }
+
   private enqueueRead(addr: number, len: number, fresh = false): Promise<Buffer> {
     const key = `${addr}:${len}`;
     if (!fresh) {
       const cached = this.cache.get(key);
-      if (cached && Date.now() - cached.time <= this.options.cacheTtlMs) return Promise.resolve(cached.data);
+      if (cached && Date.now() - cached.time <= this.cacheTtl()) return Promise.resolve(cached.data);
       const running = this.inflight.get(key);
       if (running) return running;
     }
@@ -310,7 +317,7 @@ export class MonitorSession {
         this.snapshot.busy = false;
       }
     };
-    this.snapshot.timer = setInterval(() => void tick(), Math.max(50, this.options.pollIntervalMs));
+    this.snapshot.timer = setInterval(() => void tick(), Math.max(80, Math.floor(this.options.pollIntervalMs / 2)));
     this.snapshot.timer.unref?.();
     void tick();
   }

@@ -6,8 +6,7 @@ import {
   hasChildren,
   resolveExpression,
   typeLabel,
-  VarNode,
-  writeNodeValue
+  VarNode
 } from '../symbols/value';
 
 interface WatchNode {
@@ -221,32 +220,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     this.expanded.clear();
     await this.save();
     this.rebuild();
-  }
-
-  async setValue(node?: WatchNode): Promise<void> {
-    const session = this.registry.session;
-    if (!session) {
-      vscode.window.showWarningMessage('请先启动 CAN 变量监控调试。');
-      return;
-    }
-    const target = node?.node;
-    if (!node || !target || target.addr === undefined) return;
-    const current = this.values.get(target.path) ?? '';
-    const input = await vscode.window.showInputBox({
-      title: `修改 ${target.path}`,
-      prompt: `类型 ${typeLabel(target)}，支持十进制 / 0x 十六进制${target.bitSize ? '（位域）' : ''}`,
-      value: current.replace(/^.*?\((-?\d+)\)$/, '$1'),
-      ignoreFocusOut: true
-    });
-    if (input === undefined) return;
-    try {
-      const value = await writeNodeValue(target, input, session);
-      this.values.set(target.path, value);
-      this.changed.fire(undefined);
-      vscode.window.setStatusBarMessage(`已写入 ${target.path} = ${value}`, 2500);
-    } catch (err) {
-      vscode.window.showErrorMessage(`写入失败: ${(err as Error).message}`);
-    }
   }
 
   private async save(): Promise<void> {
