@@ -5,6 +5,7 @@ import { MonitorRegistry } from './monitor/session';
 import { adaptProject, findElf, pickWorkspaceFolder } from './project/adapt';
 import { diagnoseAdapter } from './project/diagnose';
 import { downloadFirmware } from './project/download';
+import { WatchViewProvider } from './ui/watchView';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('CAN 变量监控');
@@ -31,13 +32,13 @@ export function activate(context: vscode.ExtensionContext): void {
   updateStatus();
   context.subscriptions.push(registry.onDidChange(updateStatus) as unknown as vscode.Disposable);
 
-  // 变量监视统一使用调试界面的“监视(WATCH)”面板，这里的视图只承载状态与操作入口。
-  const placeholder: vscode.TreeDataProvider<never> = {
-    getTreeItem: (element) => element,
-    getChildren: () => []
-  };
-  const tree = vscode.window.createTreeView('canMonitor.watch', { treeDataProvider: placeholder });
-  context.subscriptions.push(tree);
+  const watch = new WatchViewProvider(context, registry);
+  const tree = vscode.window.createTreeView('canMonitor.watch', {
+    treeDataProvider: watch,
+    showCollapseAll: true
+  });
+  watch.attach(tree);
+  context.subscriptions.push(tree, watch);
 
   context.subscriptions.push(
     vscode.commands.registerCommand('canMonitor.adapt', async () => {
@@ -75,13 +76,11 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showErrorMessage(`CAN 下载失败: ${error.message}`);
       }
     }),
-    vscode.commands.registerCommand('canMonitor.refreshWatch', () => {
-      if (!activeSession) {
-        void vscode.window.showInformationMessage('CAN 监控: 请先启动调试会话。');
-        return;
-      }
-      activeSession.refreshWatchNow();
-    }),
+    vscode.commands.registerCommand('canMonitor.addWatch', () => watch.addWatch()),
+    vscode.commands.registerCommand('canMonitor.refresh', () => watch.refreshValues()),
+    vscode.commands.registerCommand('canMonitor.clearWatch', () => watch.clear()),
+    vscode.commands.registerCommand('canMonitor.removeWatch', (node) => watch.removeWatch(node)),
+    vscode.commands.registerCommand('canMonitor.setValue', (node) => watch.setValue(node)),
     vscode.commands.registerCommand('canMonitor.startDebug', async () => {
       if (vscode.debug.activeDebugSession?.type === 'can-monitor') {
         void vscode.commands.executeCommand('canMonitor.watch.focus');
@@ -101,24 +100,19 @@ export function activate(context: vscode.ExtensionContext): void {
         channel: 0,
         deviceType: 0,
         pollIntervalMs: 200,
-        timeoutMs: 400
+        timeoutMs: 1000
       });
     })
   );
 
   const nativeDir = vscode.Uri.joinPath(context.globalStorageUri, 'native').fsPath;
-  let activeSession: CanDebugSession | undefined;
   const factory: vscode.DebugAdapterDescriptorFactory = {
     createDebugAdapterDescriptor(): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
       const session = new CanDebugSession({ registry, nativeDir, log });
-      activeSession = session;
       const adapter: vscode.DebugAdapter = {
         onDidSendMessage: (listener, thisArgs) => session.onDidSendMessage(listener, thisArgs),
         handleMessage: (message) => session.handleMessage(message as never),
-        dispose: () => {
-          if (activeSession === session) activeSession = undefined;
-          session.dispose();
-        }
+        dispose: () => session.dispose()
       };
       return new vscode.DebugAdapterInlineImplementation(adapter);
     }

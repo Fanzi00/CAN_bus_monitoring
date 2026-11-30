@@ -44,18 +44,46 @@
         "icon": "$(cloud-download)"
       },
       {
-        "command": "canMonitor.refreshWatch",
-        "title": "CAN 监控: 刷新监视变量",
-        "icon": "$(refresh)"
-      },
-      {
         "command": "canMonitor.startDebug",
         "title": "CAN 监控: 启动监控调试",
         "icon": "$(debug-start)"
+      },
+      {
+        "command": "canMonitor.addWatch",
+        "title": "CAN 监控: 添加监控变量",
+        "icon": "$(add)"
+      },
+      {
+        "command": "canMonitor.refresh",
+        "title": "CAN 监控: 刷新",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "canMonitor.clearWatch",
+        "title": "CAN 监控: 清空监控变量",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "canMonitor.removeWatch",
+        "title": "CAN 监控: 移除监控变量",
+        "icon": "$(close)"
+      },
+      {
+        "command": "canMonitor.setValue",
+        "title": "CAN 监控: 修改变量值"
       }
     ],
     "menus": {
-      "commandPalette": [],
+      "commandPalette": [
+        {
+          "command": "canMonitor.removeWatch",
+          "when": "false"
+        },
+        {
+          "command": "canMonitor.setValue",
+          "when": "false"
+        }
+      ],
       "explorer/context": [
         {
           "command": "canMonitor.adapt",
@@ -64,21 +92,36 @@
       ],
       "view/title": [
         {
-          "command": "canMonitor.download",
+          "command": "canMonitor.addWatch",
           "when": "view == canMonitor.watch",
           "group": "navigation@1"
         },
         {
-          "command": "canMonitor.refreshWatch",
+          "command": "canMonitor.refresh",
           "when": "view == canMonitor.watch",
           "group": "navigation@2"
+        },
+        {
+          "command": "canMonitor.clearWatch",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@3"
+        },
+        {
+          "command": "canMonitor.download",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@4"
         }
       ],
-      "debug/toolbar": [
+      "view/item/context": [
         {
-          "command": "canMonitor.refreshWatch",
-          "when": "debugType == 'can-monitor'",
-          "group": "navigation"
+          "command": "canMonitor.setValue",
+          "when": "view == canMonitor.watch && viewItem =~ /canVar/",
+          "group": "inline@1"
+        },
+        {
+          "command": "canMonitor.removeWatch",
+          "when": "view == canMonitor.watch && viewItem =~ /canVar/",
+          "group": "inline@2"
         }
       ]
     },
@@ -103,7 +146,7 @@
     "viewsWelcome": [
       {
         "view": "canMonitor.watch",
-        "contents": "变量监视请在调试界面的“监视(WATCH)”中添加表达式，例如 gSysInfo[0].vBps。\n[启动监控调试](command:canMonitor.startDebug)\n[适配当前工程](command:canMonitor.adapt)\nCAN 下载使用标题栏的下载按钮。"
+        "contents": "在下方添加要监控的变量表达式，例如 gSysInfo[0].vBps 或 key[0]。\n[添加监控变量](command:canMonitor.addWatch)\n[启动监控调试](command:canMonitor.startDebug)\n[适配当前工程](command:canMonitor.adapt)"
       }
     ],
     "debuggers": [
@@ -348,12 +391,5 @@
     "typescript": "^5.7.2",
     "vitest": "^2.1.8",
     "yaml": "^2.9.1"
-  },
-  "keybindings": [
-    {
-      "command": "canMonitor.refreshWatch",
-      "key": "ctrl+alt+r",
-      "when": "inDebugMode"
-    }
-  ]
+  }
 }

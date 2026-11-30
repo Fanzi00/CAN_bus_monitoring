@@ -3,7 +3,6 @@ import * as path from 'path';
 import {
   DebugSession,
   InitializedEvent,
-  InvalidatedEvent,
   OutputEvent,
   StackFrame,
   StoppedEvent,
@@ -40,7 +39,6 @@ export interface CanLaunchArguments extends DebugProtocol.LaunchRequestArguments
   snapshotBaseId?: number;
   pollIntervalMs?: number;
   timeoutMs?: number;
-  autoRefreshMs?: number;
   mockMemoryFile?: string;
   gcanDllDir?: string;
 }
@@ -65,8 +63,6 @@ export class CanDebugSession extends DebugSession {
   private launched = false;
   private announcedStop = false;
   private elfPath = '';
-  private refreshTimer?: NodeJS.Timeout;
-  private refreshMs = 600;
   private readonly log: (message: string) => void;
 
   constructor(private readonly deps: CanDebugSessionDeps) {
@@ -87,7 +83,6 @@ export class CanDebugSession extends DebugSession {
     response.body.supportsSetExpression = true;
     response.body.supportsTerminateRequest = true;
     response.body.supportsRestartRequest = false;
-    (response.body as DebugProtocol.Capabilities & { supportsInvalidatedEvent?: boolean }).supportsInvalidatedEvent = true;
     response.body.supportTerminateDebuggee = true;
     this.sendResponse(response);
   }
@@ -143,7 +138,6 @@ export class CanDebugSession extends DebugSession {
       this.refs.set(GLOBALS_REF, { scope: true });
       this.launched = true;
       this.announcedStop = false;
-      this.refreshMs = args.autoRefreshMs ?? 0;
       this.deps.registry.setSession(monitor);
 
       this.sendResponse(response);
@@ -160,7 +154,6 @@ export class CanDebugSession extends DebugSession {
         )
       );
       this.log(`session started, globals=${symbols.globals.length}`);
-      this.startRefreshTimer();
     } catch (err) {
       if (monitor) {
         try {
@@ -391,28 +384,6 @@ export class CanDebugSession extends DebugSession {
     this.sendStopped('pause');
   }
 
-  private startRefreshTimer(): void {
-    this.stopRefreshTimer();
-    // 自动刷新关闭时完全不主动发刷新事件，避免打断监视面板的输入；
-    // 值更新依靠手动刷新按钮或重新添加监视表达式。
-    if (this.refreshMs <= 0) return;
-    this.refreshTimer = setInterval(() => {
-      if (!this.monitor) return;
-      this.sendEvent(new InvalidatedEvent(['watch'], 1));
-    }, this.refreshMs);
-    this.refreshTimer.unref?.();
-  }
-
-  /** 手动刷新监视面板：发一次失效事件，让客户端重新求值。 */
-  refreshWatchNow(): void {
-    if (this.monitor) this.sendEvent(new InvalidatedEvent(['watch'], 1));
-  }
-
-  private stopRefreshTimer(): void {
-    if (this.refreshTimer) clearInterval(this.refreshTimer);
-    this.refreshTimer = undefined;
-  }
-
   private sendStopped(reason: string): void {
     const event = new StoppedEvent(reason, 1);
     (event.body as DebugProtocol.StoppedEvent['body']).allThreadsStopped = true;
@@ -447,7 +418,6 @@ export class CanDebugSession extends DebugSession {
   }
 
   private async cleanup(): Promise<void> {
-    this.stopRefreshTimer();
     const monitor = this.monitor;
     this.monitor = undefined;
     this.launched = false;
