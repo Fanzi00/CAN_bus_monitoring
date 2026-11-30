@@ -287,8 +287,8 @@
         },
         "canMonitor.linkBase": {
           "type": "string",
-          "default": "0x2000",
-          "description": "适配时写入 EIDE 的应用区起始地址，需与 Keil 的 CAN 下载 Boot 一致；留空则不修改"
+          "default": "",
+          "description": "适配时写入 EIDE 的应用区起始地址，需与 Keil/CAN 下载的 Boot 布局一致；留空则保持 eide.yml 原值"
         },
         "canMonitor.downloaderPath": {
           "type": "string",

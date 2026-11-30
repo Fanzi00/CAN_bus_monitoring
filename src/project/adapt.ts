@@ -91,8 +91,8 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     notes.push('EIDE 工程已包含所需源码与宏');
   }
 
-  // 与 Keil 的 CAN 下载保持一致：应用区从 0x2000 开始，0x0 留给 Boot。
-  const linkBase = vscode.workspace.getConfiguration('canMonitor').get<string>('linkBase', '0x2000') || '';
+  // 默认不改链接地址，保持与 Keil/现有 EIDE 工程一致；需要分离 Boot 时再配置 linkBase。
+  const linkBase = vscode.workspace.getConfiguration('canMonitor').get<string>('linkBase', '') || '';
   if (linkBase) {
     const rom = patchEideRomStart(fs.readFileSync(eidePath, 'utf8'), target, linkBase);
     if (rom.changed) {
