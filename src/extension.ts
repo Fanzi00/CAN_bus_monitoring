@@ -1,0 +1,112 @@
+import * as fs from 'fs';
+import * as vscode from 'vscode';
+import { CanDebugSession } from './dap/adapter';
+import { MonitorRegistry } from './monitor/session';
+import { adaptProject, findElf } from './project/adapt';
+import { diagnoseAdapter } from './project/diagnose';
+import { WatchViewProvider } from './ui/watchView';
+
+export function activate(context: vscode.ExtensionContext): void {
+  const output = vscode.window.createOutputChannel('CAN 变量监控');
+  context.subscriptions.push(output);
+
+  const registry = new MonitorRegistry();
+  const log = (message: string): void => output.appendLine(`[can] ${message}`);
+
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  status.command = 'canMonitor.adapt';
+  status.show();
+  context.subscriptions.push(status);
+  const updateStatus = (): void => {
+    if (registry.session) {
+      status.text = '$(pulse) CAN: 已连接';
+      status.tooltip = 'CAN 变量监控已连接，点击打开实时变量视图';
+      status.command = 'canMonitor.watch.focus';
+    } else {
+      status.text = '$(plug) CAN 监控: 适配工程';
+      status.tooltip = '为当前 EIDE 工程添加 CAN 变量监控支持';
+      status.command = 'canMonitor.adapt';
+    }
+  };
+  updateStatus();
+  context.subscriptions.push(registry.onDidChange(updateStatus) as unknown as vscode.Disposable);
+
+  const watch = new WatchViewProvider(context, registry);
+  const tree = vscode.window.createTreeView('canMonitor.watch', {
+    treeDataProvider: watch,
+    showCollapseAll: true
+  });
+  watch.attach(tree);
+  context.subscriptions.push(tree, watch);
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('canMonitor.adapt', () => adaptProject(context, output)),
+    vscode.commands.registerCommand('canMonitor.diagnose', () => diagnoseAdapter(context, output)),
+    vscode.commands.registerCommand('canMonitor.addWatch', () => watch.addWatch()),
+    vscode.commands.registerCommand('canMonitor.refresh', () => watch.refreshValues()),
+    vscode.commands.registerCommand('canMonitor.clearWatch', () => watch.clear()),
+    vscode.commands.registerCommand('canMonitor.removeWatch', (node) => watch.removeWatch(node)),
+    vscode.commands.registerCommand('canMonitor.setValue', (node) => watch.setValue(node))
+  );
+
+  const nativeDir = vscode.Uri.joinPath(context.globalStorageUri, 'native').fsPath;
+  const factory: vscode.DebugAdapterDescriptorFactory = {
+    createDebugAdapterDescriptor(): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
+      const session = new CanDebugSession({ registry, nativeDir, log });
+      const adapter: vscode.DebugAdapter = {
+        onDidSendMessage: (listener, thisArgs) => session.onDidSendMessage(listener, thisArgs),
+        handleMessage: (message) => session.handleMessage(message as never),
+        dispose: () => session.dispose()
+      };
+      return new vscode.DebugAdapterInlineImplementation(adapter);
+    }
+  };
+  context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('can-monitor', factory));
+
+  const provider: vscode.DebugConfigurationProvider = {
+    async resolveDebugConfiguration(folder, config): Promise<vscode.DebugConfiguration | undefined> {
+      config.type = 'can-monitor';
+      config.request = config.request ?? 'launch';
+      config.name = config.name ?? 'CAN 变量监控 (GCAN)';
+      const root = folder?.uri.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      if (typeof config.elf === 'string' && config.elf) {
+        config.elf = expandPath(config.elf, folder);
+      }
+      if ((!config.elf || !fs.existsSync(config.elf)) && root) {
+        const elf = await findElf(root);
+        if (elf) config.elf = elf;
+      }
+      if (!config.elf) {
+        vscode.window.showErrorMessage('CAN 监控: 未找到 .axf，请先编译工程。');
+        return undefined;
+      }
+      if (!fs.existsSync(config.elf)) {
+        vscode.window.showErrorMessage(`CAN 监控: AXF 文件不存在 ${config.elf}`);
+        return undefined;
+      }
+      config.adapter = config.adapter ?? 'gcan';
+      config.bitrate = config.bitrate ?? 250000;
+      config.channel = config.channel ?? 0;
+      config.deviceType = config.deviceType ?? 0;
+      config.deviceIndex = config.deviceIndex ?? 0;
+      config.pollIntervalMs = config.pollIntervalMs ?? 200;
+      config.timeoutMs = config.timeoutMs ?? 400;
+      return config;
+    }
+  };
+  context.subscriptions.push(vscode.debug.registerDebugConfigurationProvider('can-monitor', provider));
+
+  log('CAN 变量监控扩展已激活');
+}
+
+function expandPath(value: string, folder?: vscode.WorkspaceFolder): string {
+  if (!folder) return value;
+  return value
+    .replace(/\$\{workspaceFolder\}/g, folder.uri.fsPath)
+    .replace(/\$\{workspaceFolderBasename\}/g, folder.name)
+    .replace(/\$\{workspaceRoot\}/g, folder.uri.fsPath);
+}
+
+export function deactivate(): void {
+  // nothing
+}

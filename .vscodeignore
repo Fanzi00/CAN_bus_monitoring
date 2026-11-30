@@ -1,0 +1,17 @@
+.vscode/**
+src/**
+test/**
+out/**
+node_modules/.bin/**
+node_modules/@types/**
+node_modules/typescript/**
+node_modules/esbuild/**
+node_modules/vitest/**
+node_modules/@vscode/vsce/**
+.eslintrc*
+esbuild.mjs
+vitest.config.ts
+tsconfig.json
+*.map
+**/*.ts
+!resources/**

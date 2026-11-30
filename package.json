@@ -1,0 +1,351 @@
+{
+  "name": "can-bus-monitor",
+  "displayName": "CAN 变量监控",
+  "description": "通过 CAN 总线实时监控单片机 RAM 变量，兼容 Keil CAN 监控代理与 EIDE 工程",
+  "version": "0.1.0",
+  "publisher": "kangxu",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Debuggers"
+  ],
+  "keywords": [
+    "can",
+    "debug",
+    "eide",
+    "keil",
+    "variable"
+  ],
+  "activationEvents": [
+    "onDebugResolve:can-monitor",
+    "onView:canMonitor.watch",
+    "onCommand:canMonitor.adapt",
+    "onCommand:canMonitor.diagnose"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "canMonitor.adapt",
+        "title": "CAN 监控: 适配当前工程",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "canMonitor.diagnose",
+        "title": "CAN 监控: 检测 CAN 适配器"
+      },
+      {
+        "command": "canMonitor.addWatch",
+        "title": "CAN 监控: 添加监控变量",
+        "icon": "$(add)"
+      },
+      {
+        "command": "canMonitor.refresh",
+        "title": "CAN 监控: 刷新",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "canMonitor.clearWatch",
+        "title": "CAN 监控: 清空监控变量",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "canMonitor.removeWatch",
+        "title": "CAN 监控: 移除监控变量",
+        "icon": "$(close)"
+      },
+      {
+        "command": "canMonitor.setValue",
+        "title": "CAN 监控: 修改变量值"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "canMonitor.removeWatch",
+          "when": "false"
+        },
+        {
+          "command": "canMonitor.setValue",
+          "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "canMonitor.adapt",
+          "group": "navigation@9"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "canMonitor.addWatch",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@1"
+        },
+        {
+          "command": "canMonitor.refresh",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@2"
+        },
+        {
+          "command": "canMonitor.clearWatch",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "canMonitor.setValue",
+          "when": "view == canMonitor.watch && viewItem =~ /canVar/",
+          "group": "inline@1"
+        },
+        {
+          "command": "canMonitor.removeWatch",
+          "when": "view == canMonitor.watch && viewItem =~ /canVar/",
+          "group": "inline@2"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "canMonitor",
+          "title": "CAN 变量监控",
+          "icon": "resources/icons/can.svg"
+        }
+      ]
+    },
+    "views": {
+      "canMonitor": [
+        {
+          "id": "canMonitor.watch",
+          "name": "实时变量",
+          "contextualTitle": "CAN 变量监控"
+        }
+      ]
+    },
+    "debuggers": [
+      {
+        "type": "can-monitor",
+        "label": "CAN 变量监控",
+        "languages": [
+          "c",
+          "cpp"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "elf"
+            ],
+            "properties": {
+              "elf": {
+                "type": "string",
+                "description": "带调试信息的 AXF/ELF 文件路径"
+              },
+              "adapter": {
+                "type": "string",
+                "enum": [
+                  "gcan",
+                  "mock"
+                ],
+                "default": "gcan",
+                "description": "CAN 适配器类型"
+              },
+              "deviceType": {
+                "type": "number",
+                "default": 0,
+                "description": "广成设备类型，0=自动（USBCAN-II=4，USBCAN-I=3）"
+              },
+              "deviceIndex": {
+                "type": "number",
+                "default": 0
+              },
+              "channel": {
+                "type": "number",
+                "default": 0
+              },
+              "bitrate": {
+                "type": "number",
+                "default": 250000,
+                "enum": [
+                  125000,
+                  250000,
+                  500000,
+                  1000000
+                ]
+              },
+              "timing0": {
+                "type": "number",
+                "description": "覆盖 SJA1000 BTR0（高级）"
+              },
+              "timing1": {
+                "type": "number",
+                "description": "覆盖 SJA1000 BTR1（高级）"
+              },
+              "requestId": {
+                "type": "number",
+                "default": 2032
+              },
+              "responseId": {
+                "type": "number",
+                "default": 2033
+              },
+              "tableId": {
+                "type": "number",
+                "default": 2034
+              },
+              "snapshotBaseId": {
+                "type": "number",
+                "default": 2036
+              },
+              "pollIntervalMs": {
+                "type": "number",
+                "default": 200
+              },
+              "timeoutMs": {
+                "type": "number",
+                "default": 400
+              },
+              "mockMemoryFile": {
+                "type": "string",
+                "description": "仅 mock 适配器：内存初值 JSON 文件"
+              }
+            }
+          },
+          "attach": {
+            "required": [
+              "elf"
+            ],
+            "properties": {
+              "elf": {
+                "type": "string"
+              },
+              "adapter": {
+                "type": "string",
+                "enum": [
+                  "gcan",
+                  "mock"
+                ],
+                "default": "gcan"
+              },
+              "deviceType": {
+                "type": "number",
+                "default": 0
+              },
+              "deviceIndex": {
+                "type": "number",
+                "default": 0
+              },
+              "channel": {
+                "type": "number",
+                "default": 0
+              },
+              "bitrate": {
+                "type": "number",
+                "default": 250000
+              },
+              "pollIntervalMs": {
+                "type": "number",
+                "default": 200
+              },
+              "timeoutMs": {
+                "type": "number",
+                "default": 400
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "can-monitor",
+            "request": "launch",
+            "name": "CAN 变量监控 (GCAN)",
+            "elf": "${workspaceFolder}/FLASH/${workspaceFolderBasename}.axf",
+            "adapter": "gcan",
+            "bitrate": 250000,
+            "channel": 0,
+            "deviceType": 0,
+            "pollIntervalMs": 200,
+            "timeoutMs": 400
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "CAN 变量监控: GCAN 适配器",
+            "description": "通过广成 USBCAN 实时监控 RAM 变量",
+            "body": {
+              "type": "can-monitor",
+              "request": "launch",
+              "name": "CAN 变量监控 (GCAN)",
+              "elf": "${workspaceFolder}/FLASH/${workspaceFolderBasename}.axf",
+              "adapter": "gcan",
+              "bitrate": 250000,
+              "channel": 0,
+              "deviceType": 0,
+              "pollIntervalMs": 200,
+              "timeoutMs": 400
+            }
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "CAN 变量监控",
+      "properties": {
+        "canMonitor.adaptTarget": {
+          "type": "string",
+          "default": "FLASH",
+          "description": "适配 EIDE 时写入的目标名称"
+        },
+        "canMonitor.gcanDllDir": {
+          "type": "string",
+          "default": "",
+          "description": "ECanVci64.dll / CHUSBDLL64.dll 所在目录，留空自动搜索"
+        },
+        "canMonitor.elfPath": {
+          "type": "string",
+          "default": "",
+          "description": "默认 AXF 路径，留空自动查找 FLASH 或 build 下的 .axf"
+        },
+        "canMonitor.agentDefines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "适配工程时额外写入 EIDE 的预处理宏"
+        },
+        "canMonitor.pollIntervalMs": {
+          "type": "number",
+          "default": 200,
+          "description": "实时变量侧边栏刷新周期（毫秒）"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:axf": "vitest run test/dwarf.test.ts",
+    "package": "npm run build && vsce package --allow-missing-repository",
+    "adapt:demo": "node -e \"console.log('use the extension command')\""
+  },
+  "dependencies": {
+    "@vscode/debugadapter": "^1.68.0",
+    "@vscode/debugprotocol": "^1.68.0",
+    "jsonc-parser": "^3.3.1",
+    "koffi": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "yaml": "^2.9.1"
+  }
+}

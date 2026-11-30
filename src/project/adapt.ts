@@ -1,0 +1,212 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import * as jsonc from 'jsonc-parser';
+import { patchEide } from './eide';
+import { ensureCanMonitorHook } from './mainHook';
+
+const ADAPTED_DEFINES = [
+  'CAN_MONITOR_NATIVE',
+  'UART_BRIDGE_RX_AUTODETECT=1',
+  'UART_BRIDGE_STORE_COPIES=2',
+  'UART_BRIDGE_STORE_SYSTEM_INFO=0'
+];
+
+const AGENT_NAME = 'can_monitor_agent.c';
+
+export async function adaptProject(context: vscode.ExtensionContext, out: vscode.OutputChannel): Promise<void> {
+  const folder = pickWorkspaceFolder();
+  if (!folder) {
+    vscode.window.showErrorMessage('CAN 监控: 请先打开一个工程文件夹。');
+    return;
+  }
+  const root = folder.uri.fsPath;
+  const eidePath = path.join(root, '.eide', 'eide.yml');
+  if (!fs.existsSync(eidePath)) {
+    vscode.window.showErrorMessage(
+      'CAN 监控: 未找到 EIDE 工程（.eide/eide.yml）。请先用 EIDE 打开或初始化该工程。'
+    );
+    return;
+  }
+
+  const mainC = await locateMainC(root);
+  if (!mainC) {
+    vscode.window.showErrorMessage('CAN 监控: 未找到包含 main() 的源文件。');
+    return;
+  }
+  const srcDir = path.dirname(mainC);
+  const templatePath = context.asAbsolutePath(path.join('resources', 'agent', AGENT_NAME));
+  if (!fs.existsSync(templatePath)) {
+    vscode.window.showErrorMessage(`CAN 监控: 插件缺少代理模板 ${templatePath}`);
+    return;
+  }
+
+  const notes: string[] = [];
+  const agentDest = path.join(srcDir, AGENT_NAME);
+  const template = fs.readFileSync(templatePath, 'utf8');
+  if (fs.existsSync(agentDest)) {
+    const current = fs.readFileSync(agentDest, 'utf8');
+    if (current === template) {
+      notes.push('监控代理已是最新');
+    } else if (current.includes('This is a tool-owned file')) {
+      fs.writeFileSync(agentDest, template, 'utf8');
+      notes.push('已更新监控代理 can_monitor_agent.c');
+    } else {
+      notes.push('已存在非托管版本的 can_monitor_agent.c，未覆盖');
+    }
+  } else {
+    fs.writeFileSync(agentDest, template, 'utf8');
+    notes.push('已添加监控代理 can_monitor_agent.c');
+  }
+
+  const uartBridge = path.join(srcDir, 'UartBridge.c');
+  const adaptedByKeil = fs.existsSync(uartBridge);
+  const files = [toWorkspaceRelative(root, agentDest)];
+  if (adaptedByKeil) files.push(toWorkspaceRelative(root, uartBridge));
+
+  const settingDefines = vscode.workspace
+    .getConfiguration('canMonitor')
+    .get<string[]>('agentDefines', [])
+    .filter(Boolean);
+  const defines = adaptedByKeil
+    ? [...ADAPTED_DEFINES, ...settingDefines]
+    : ['CAN_MONITOR_NATIVE', ...settingDefines];
+
+  const target = vscode.workspace.getConfiguration('canMonitor').get<string>('adaptTarget', 'FLASH') || 'FLASH';
+  const yamlText = fs.readFileSync(eidePath, 'utf8');
+  const patched = patchEide(yamlText, { files, defines, target });
+  if (patched.changed) {
+    fs.writeFileSync(eidePath, patched.text, 'utf8');
+    notes.push(...patched.notes);
+  } else {
+    notes.push('EIDE 工程已包含所需源码与宏');
+  }
+
+  const mainText = fs.readFileSync(mainC, 'utf8');
+  const hooked = ensureCanMonitorHook(mainText);
+  if (hooked.changed) {
+    fs.writeFileSync(mainC, hooked.text, 'utf8');
+    notes.push(`已在 ${path.basename(mainC)} 中加入 CanMonitor_Process() 调用`);
+  }
+  if (hooked.note) notes.push(hooked.note);
+
+  const elf = await findElf(root);
+  if (elf) {
+    await ensureLaunchConfig(root, elf);
+    notes.push('已写入 .vscode/launch.json 调试配置');
+  } else {
+    notes.push('未找到 .axf，请先编译一次后再添加调试配置');
+  }
+
+  out.appendLine(`[adapt] ${folder.name}`);
+  for (const note of notes) out.appendLine(`  - ${note}`);
+  out.show(true);
+
+  const action = await vscode.window.showInformationMessage(
+    `CAN 监控适配完成：${notes.join('；')}`,
+    elf ? '开始监控' : '构建工程',
+    '构建工程'
+  );
+  if (action === '构建工程') {
+    void vscode.commands.executeCommand('eide.project.build');
+  } else if (action === '开始监控' && elf) {
+    void vscode.debug.startDebugging(folder, {
+      type: 'can-monitor',
+      request: 'launch',
+      name: 'CAN 变量监控 (GCAN)',
+      elf: toWorkspacePath(root, elf),
+      adapter: 'gcan',
+      bitrate: 250000,
+      channel: 0,
+      deviceType: 0,
+      pollIntervalMs: 200,
+      timeoutMs: 400
+    });
+  }
+}
+
+export function pickWorkspaceFolder(): vscode.WorkspaceFolder | undefined {
+  const editor = vscode.window.activeTextEditor;
+  if (editor) {
+    const folder = vscode.workspace.getWorkspaceFolder(editor.document.uri);
+    if (folder) return folder;
+  }
+  return vscode.workspace.workspaceFolders?.[0];
+}
+
+async function locateMainC(root: string): Promise<string | undefined> {
+  const found = await vscode.workspace.findFiles('**/main.c', '**/{build,out,Objects,.git,node_modules}/**');
+  const preferred = found.find((uri) => /[\\/]Src[\\/]main\.c$/i.test(uri.fsPath));
+  const ordered = preferred ? [preferred, ...found.filter((u) => u !== preferred)] : found;
+  for (const uri of ordered) {
+    if (uri.fsPath.startsWith(root)) {
+      try {
+        if (/\b(?:int|void)\s+main\s*\(/.test(fs.readFileSync(uri.fsPath, 'utf8'))) return uri.fsPath;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return undefined;
+}
+
+export async function findElf(root: string): Promise<string | undefined> {
+  const patterns = ['FLASH/*.axf', 'build/**/*.axf', 'Objects/*.axf', '**/*.axf'];
+  for (const pattern of patterns) {
+    const files = await vscode.workspace.findFiles(
+      pattern,
+      '**/{.git,node_modules,out}/**',
+      50
+    );
+    const hit = files
+      .filter((uri) => uri.fsPath.toLowerCase().endsWith('.axf') && !uri.fsPath.toLowerCase().endsWith('.axf.bak'))
+      .sort((a, b) => a.fsPath.localeCompare(b.fsPath))[0];
+    if (hit) return hit.fsPath;
+  }
+  const fallback = vscode.workspace.getConfiguration('canMonitor').get<string>('elfPath', '');
+  if (fallback) {
+    const abs = path.isAbsolute(fallback) ? fallback : path.join(root, fallback);
+    if (fs.existsSync(abs)) return abs;
+  }
+  return undefined;
+}
+
+export function toWorkspacePath(root: string, absolute: string): string {
+  const rel = path.relative(root, absolute).replace(/\\/g, '/');
+  return `\${workspaceFolder}/${rel}`;
+}
+
+function toWorkspaceRelative(root: string, absolute: string): string {
+  return path.relative(root, absolute).replace(/\\/g, '/');
+}
+
+async function ensureLaunchConfig(root: string, elfPath: string): Promise<void> {
+  const dir = path.join(root, '.vscode');
+  const file = path.join(dir, 'launch.json');
+  let text = '{\n  "version": "0.2.0",\n  "configurations": []\n}\n';
+  if (fs.existsSync(file)) text = fs.readFileSync(file, 'utf8');
+  if (jsonc.parse(text) === undefined) {
+    text = '{\n  "version": "0.2.0",\n  "configurations": []\n}\n';
+  }
+  const parsed = jsonc.parse(text) as { configurations?: Array<Record<string, unknown>> } | undefined;
+  const configs = Array.isArray(parsed?.configurations) ? parsed!.configurations! : [];
+  const index = configs.findIndex((c) => c.type === 'can-monitor');
+  const config = {
+    type: 'can-monitor',
+    request: 'launch',
+    name: 'CAN 变量监控 (GCAN)',
+    elf: toWorkspacePath(root, elfPath),
+    adapter: 'gcan',
+    bitrate: 250000,
+    channel: 0,
+    deviceType: 0,
+    pollIntervalMs: 200,
+    timeoutMs: 400
+  };
+  const edits = index >= 0
+    ? jsonc.modify(text, ['configurations', index], config, { formattingOptions: { insertSpaces: true, tabSize: 2 } })
+    : jsonc.modify(text, ['configurations', configs.length], config, { formattingOptions: { insertSpaces: true, tabSize: 2 } });
+  const updated = jsonc.applyEdits(text, edits);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, updated, 'utf8');
+}
