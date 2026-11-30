@@ -5,7 +5,6 @@ import { MonitorRegistry } from './monitor/session';
 import { adaptProject, findElf, pickWorkspaceFolder } from './project/adapt';
 import { diagnoseAdapter } from './project/diagnose';
 import { downloadFirmware } from './project/download';
-import { WatchViewProvider } from './ui/watchView';
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('CAN 变量监控');
@@ -32,13 +31,13 @@ export function activate(context: vscode.ExtensionContext): void {
   updateStatus();
   context.subscriptions.push(registry.onDidChange(updateStatus) as unknown as vscode.Disposable);
 
-  const watch = new WatchViewProvider(context, registry);
-  const tree = vscode.window.createTreeView('canMonitor.watch', {
-    treeDataProvider: watch,
-    showCollapseAll: true
-  });
-  watch.attach(tree);
-  context.subscriptions.push(tree, watch);
+  // 变量监视统一使用调试界面的“监视(WATCH)”面板，这里的视图只承载状态与操作入口。
+  const placeholder: vscode.TreeDataProvider<never> = {
+    getTreeItem: (element) => element,
+    getChildren: () => []
+  };
+  const tree = vscode.window.createTreeView('canMonitor.watch', { treeDataProvider: placeholder });
+  context.subscriptions.push(tree);
 
   context.subscriptions.push(
     vscode.commands.registerCommand('canMonitor.adapt', async () => {
@@ -97,12 +96,7 @@ export function activate(context: vscode.ExtensionContext): void {
         pollIntervalMs: 200,
         timeoutMs: 400
       });
-    }),
-    vscode.commands.registerCommand('canMonitor.addWatch', () => watch.addWatch()),
-    vscode.commands.registerCommand('canMonitor.refresh', () => watch.refreshValues()),
-    vscode.commands.registerCommand('canMonitor.clearWatch', () => watch.clear()),
-    vscode.commands.registerCommand('canMonitor.removeWatch', (node) => watch.removeWatch(node)),
-    vscode.commands.registerCommand('canMonitor.setValue', (node) => watch.setValue(node))
+    })
   );
 
   const nativeDir = vscode.Uri.joinPath(context.globalStorageUri, 'native').fsPath;
