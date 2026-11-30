@@ -40,8 +40,26 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(tree, watch);
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('canMonitor.adapt', () => adaptProject(context, output)),
-    vscode.commands.registerCommand('canMonitor.diagnose', () => diagnoseAdapter(context, output)),
+    vscode.commands.registerCommand('canMonitor.adapt', async () => {
+      try {
+        await adaptProject(context, output);
+      } catch (err) {
+        const error = err as Error;
+        log(`适配失败: ${error.stack ?? error.message}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(`CAN 监控适配失败: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('canMonitor.diagnose', async () => {
+      try {
+        await diagnoseAdapter(context, output);
+      } catch (err) {
+        const error = err as Error;
+        log(`诊断失败: ${error.stack ?? error.message}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(`CAN 适配器诊断失败: ${error.message}`);
+      }
+    }),
     vscode.commands.registerCommand('canMonitor.startDebug', async () => {
       if (vscode.debug.activeDebugSession?.type === 'can-monitor') {
         void vscode.commands.executeCommand('canMonitor.watch.focus');

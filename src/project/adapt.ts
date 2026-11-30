@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import * as jsonc from 'jsonc-parser';
 import { patchEide } from './eide';
 import { ensureCanMonitorHook } from './mainHook';
+import { readKeilDefines } from './keil';
 
 const ADAPTED_DEFINES = [
   'CAN_MONITOR_NATIVE',
@@ -21,6 +22,8 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     return;
   }
   const root = folder.uri.fsPath;
+  out.appendLine(`[adapt] 开始适配 ${root}`);
+  out.show(true);
   const eidePath = path.join(root, '.eide', 'eide.yml');
   if (!fs.existsSync(eidePath)) {
     vscode.window.showErrorMessage(
@@ -64,15 +67,20 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
   const files = [toWorkspaceRelative(root, agentDest)];
   if (adaptedByKeil) files.push(toWorkspaceRelative(root, uartBridge));
 
+  const target = vscode.workspace.getConfiguration('canMonitor').get<string>('adaptTarget', 'FLASH') || 'FLASH';
   const settingDefines = vscode.workspace
     .getConfiguration('canMonitor')
     .get<string[]>('agentDefines', [])
     .filter(Boolean);
-  const defines = adaptedByKeil
-    ? [...ADAPTED_DEFINES, ...settingDefines]
-    : ['CAN_MONITOR_NATIVE', ...settingDefines];
+  const keilDefines = readKeilDefines(root, target);
+  const fallbackDefines = adaptedByKeil ? ADAPTED_DEFINES : ['CAN_MONITOR_NATIVE'];
+  const defines = dedupeDefines([...(keilDefines.length ? keilDefines : fallbackDefines), ...settingDefines]);
+  if (keilDefines.length) {
+    notes.push(`已从 Keil 工程读取宏 ${keilDefines.join(', ')}`);
+  } else {
+    notes.push('未在 Keil 工程中找到宏，使用内置适配宏');
+  }
 
-  const target = vscode.workspace.getConfiguration('canMonitor').get<string>('adaptTarget', 'FLASH') || 'FLASH';
   const yamlText = fs.readFileSync(eidePath, 'utf8');
   const patched = patchEide(yamlText, { files, defines, target });
   if (patched.changed) {
@@ -178,6 +186,18 @@ export function toWorkspacePath(root: string, absolute: string): string {
 
 function toWorkspaceRelative(root: string, absolute: string): string {
   return path.relative(root, absolute).replace(/\\/g, '/');
+}
+
+function dedupeDefines(defines: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const define of defines) {
+    const name = define.split('=')[0].trim().toUpperCase();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(define.trim());
+  }
+  return out;
 }
 
 async function ensureLaunchConfig(root: string, elfPath: string): Promise<void> {
