@@ -4,6 +4,7 @@ import { CanDebugSession } from './dap/adapter';
 import { MonitorRegistry } from './monitor/session';
 import { adaptProject, findElf, pickWorkspaceFolder } from './project/adapt';
 import { diagnoseAdapter } from './project/diagnose';
+import { downloadFirmware } from './project/download';
 import { WatchViewProvider } from './ui/watchView';
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -58,6 +59,21 @@ export function activate(context: vscode.ExtensionContext): void {
         log(`诊断失败: ${error.stack ?? error.message}`);
         output.show(true);
         void vscode.window.showErrorMessage(`CAN 适配器诊断失败: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('canMonitor.download', async () => {
+      try {
+        const folder = pickWorkspaceFolder();
+        if (!folder) {
+          void vscode.window.showErrorMessage('CAN 监控: 请先打开工程文件夹。');
+          return;
+        }
+        await downloadFirmware(folder.uri.fsPath, registry, output);
+      } catch (err) {
+        const error = err as Error;
+        log(`下载失败: ${error.stack ?? error.message}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(`CAN 下载失败: ${error.message}`);
       }
     }),
     vscode.commands.registerCommand('canMonitor.startDebug', async () => {

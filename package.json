@@ -23,6 +23,7 @@
     "onView:canMonitor.watch",
     "onCommand:canMonitor.adapt",
     "onCommand:canMonitor.diagnose",
+    "onCommand:canMonitor.download",
     "onCommand:canMonitor.startDebug"
   ],
   "main": "./dist/extension.js",
@@ -36,6 +37,11 @@
       {
         "command": "canMonitor.diagnose",
         "title": "CAN 监控: 检测 CAN 适配器"
+      },
+      {
+        "command": "canMonitor.download",
+        "title": "CAN 监控: CAN 下载固件",
+        "icon": "$(cloud-download)"
       },
       {
         "command": "canMonitor.startDebug",
@@ -99,6 +105,11 @@
           "command": "canMonitor.clearWatch",
           "when": "view == canMonitor.watch",
           "group": "navigation@3"
+        },
+        {
+          "command": "canMonitor.download",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [
@@ -333,6 +344,27 @@
           "type": "number",
           "default": 200,
           "description": "实时变量侧边栏刷新周期（毫秒）"
+        },
+        "canMonitor.linkBase": {
+          "type": "string",
+          "default": "0x2000",
+          "description": "适配时写入 EIDE 的应用区起始地址，需与 Keil 的 CAN 下载 Boot 一致；留空则不修改"
+        },
+        "canMonitor.downloaderPath": {
+          "type": "string",
+          "default": "",
+          "description": "UnifiedDownloader_core.exe 的路径或所在目录，留空自动搜索"
+        },
+        "canMonitor.downloadAdapter": {
+          "type": "string",
+          "enum": [
+            "gc",
+            "sys",
+            "peak",
+            "cx"
+          ],
+          "default": "gc",
+          "description": "CAN 下载使用的适配器类型（gc=广成）"
         }
       }
     }

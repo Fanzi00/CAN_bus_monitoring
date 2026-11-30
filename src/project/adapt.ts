@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import * as jsonc from 'jsonc-parser';
 import { patchEide } from './eide';
+import { patchEideRomStart } from './eideMemory';
 import { ensureCanMonitorHook } from './mainHook';
 import { readKeilDefines } from './keil';
 
@@ -88,6 +89,16 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     notes.push(...patched.notes);
   } else {
     notes.push('EIDE 工程已包含所需源码与宏');
+  }
+
+  // 与 Keil 的 CAN 下载保持一致：应用区从 0x2000 开始，0x0 留给 Boot。
+  const linkBase = vscode.workspace.getConfiguration('canMonitor').get<string>('linkBase', '0x2000') || '';
+  if (linkBase) {
+    const rom = patchEideRomStart(fs.readFileSync(eidePath, 'utf8'), target, linkBase);
+    if (rom.changed) {
+      fs.writeFileSync(eidePath, rom.text, 'utf8');
+      notes.push(...rom.notes);
+    }
   }
 
   // EIDE 运行期间会用内存中的工程模型回写 eide.yml，可能覆盖外部修改；写入后必须复核。
