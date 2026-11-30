@@ -90,6 +90,19 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     notes.push('EIDE 工程已包含所需源码与宏');
   }
 
+  // EIDE 运行期间会用内存中的工程模型回写 eide.yml，可能覆盖外部修改；写入后必须复核。
+  const verifyText = fs.readFileSync(eidePath, 'utf8');
+  const normalized = (value: string): string => value.replace(/\\/g, '/').toLowerCase();
+  const verifySource = normalized(verifyText);
+  const missing = [
+    ...files.filter((f) => !verifySource.includes(normalized(f))),
+    ...defines.filter((d) => !verifyText.includes(d.split('=')[0].trim()))
+  ];
+  const eidePersisted = missing.length === 0;
+  if (!eidePersisted) {
+    notes.push(`EIDE 工程未保存 ${missing.join(', ')}，请重载窗口后重新适配`);
+  }
+
   const mainText = fs.readFileSync(mainC, 'utf8');
   const hooked = ensureCanMonitorHook(mainText);
   if (hooked.changed) {
@@ -110,12 +123,19 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
   for (const note of notes) out.appendLine(`  - ${note}`);
   out.show(true);
 
-  const action = await vscode.window.showInformationMessage(
-    `CAN 监控适配完成：${notes.join('；')}`,
-    elf ? '开始监控' : '构建工程',
+  const retry = patched.changed || !eidePersisted;
+  const actions = [
+    ...(retry ? ['重载窗口'] : []),
+    ...(elf ? ['开始监控'] : []),
     '构建工程'
+  ];
+  const action = await vscode.window.showInformationMessage(
+    `CAN 监控适配完成：${notes.join('；')}${retry ? '；请先重载窗口，让 EIDE 重新读取工程配置后再编译' : ''}`,
+    ...actions
   );
-  if (action === '构建工程') {
+  if (action === '重载窗口') {
+    void vscode.commands.executeCommand('workbench.action.reloadWindow');
+  } else if (action === '构建工程') {
     void vscode.commands.executeCommand('eide.project.build');
   } else if (action === '开始监控' && elf) {
     void vscode.debug.startDebugging(folder, {
