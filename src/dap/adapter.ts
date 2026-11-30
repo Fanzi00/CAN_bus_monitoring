@@ -203,9 +203,8 @@ export class CanDebugSession extends DebugSession {
   }
 
   protected override scopesRequest(response: DebugProtocol.ScopesResponse, _args: DebugProtocol.ScopesArguments): void {
-    response.body = {
-      scopes: [new Scope('全局变量 (RAM)', GLOBALS_REF, true)]
-    };
+    // 变量统一在“监视(WATCH)”中添加，避免一次性请求上千个全局变量拖垮 CAN 链路。
+    response.body = { scopes: [] };
     this.sendResponse(response);
   }
 

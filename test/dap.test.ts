@@ -108,13 +108,7 @@ describe('CAN debug adapter (DAP messages)', () => {
       expect(stack.body.stackFrames).toHaveLength(1);
 
       const scopes = await client.send('scopes', { frameId: 1 });
-      expect(scopes.body.scopes[0].name).toContain('全局');
-      const globalsRef = scopes.body.scopes[0].variablesReference;
-
-      const vars = await client.send('variables', { variablesReference: globalsRef });
-      expect(vars.success).toBe(true);
-      const g = (vars.body.variables as any[]).find((v) => v.name === 'gSysInfo');
-      expect(g).toBeTruthy();
+      expect(scopes.body.scopes).toHaveLength(0);
 
       const evaluated = await client.send('evaluate', { expression: 'gSysInfo[0].vBps', frameId: 1 });
       expect(evaluated.success).toBe(true);
