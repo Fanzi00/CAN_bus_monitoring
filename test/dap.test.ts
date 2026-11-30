@@ -120,6 +120,9 @@ describe('CAN debug adapter (DAP messages)', () => {
       expect(evaluated.success).toBe(true);
       expect(evaluated.body.type).toContain('unsigned');
 
+      const keyEval = await client.send('evaluate', { expression: 'key', frameId: 1 });
+      expect(keyEval.success).toBe(true);
+
       const assigned = await client.send('evaluate', {
         expression: 'gSysInfo[0].vBps = 123',
         frameId: 1
