@@ -10,6 +10,11 @@ const FALLBACK_DIRS = [
   'D:\\_software_green'
 ];
 
+function progressBar(percent: number, width = 12): string {
+  const filled = Math.max(0, Math.min(width, Math.round((percent / 100) * width)));
+  return `${'█'.repeat(filled)}${'░'.repeat(width - filled)}`;
+}
+
 /** Locate the vendor CAN downloader core executable. */
 export function findDownloader(root: string, configured: string): string | undefined {
   const seen = new Set<string>();
@@ -112,57 +117,73 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
   out.appendLine(`[download] ${exe} --adapter ${adapter}`);
   out.show(true);
 
-  const ok = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: 'CAN 下载固件', cancellable: true },
-    (progress, token) =>
-      new Promise<boolean>((resolve) => {
-        const child = spawn(exe, [firmware, '--adapter', adapter], {
-          cwd: path.dirname(exe),
-          windowsHide: true
-        });
-        let lastPercent = -1;
-        let stderr = '';
-        let output = '';
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  status.text = '$(cloud-download) CAN 下载 0%';
+  status.tooltip = firmware;
+  status.show();
 
-        const handle = (chunk: Buffer): void => {
-          output += chunk.toString('utf8');
-          for (const line of chunk.toString('utf8').split(/\r?\n/)) {
-            if (!line.trim()) continue;
-            out.appendLine(line);
-            const m = /Progress:\s*(\d+)\/(\d+)/.exec(line);
-            if (!m) continue;
-            const total = Number(m[2]) || 1;
-            const percent = Math.min(100, Math.floor((Number(m[1]) * 100) / total));
-            if (percent !== lastPercent) {
-              progress.report({ message: `${percent}%`, increment: Math.max(0, percent - Math.max(0, lastPercent)) });
-              lastPercent = percent;
+  let ok = false;
+  try {
+    ok = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'CAN 下载固件', cancellable: true },
+      (progress, token) =>
+        new Promise<boolean>((resolve) => {
+          const child = spawn(exe, [firmware, '--adapter', adapter], {
+            cwd: path.dirname(exe),
+            windowsHide: true
+          });
+          let lastPercent = -1;
+          let stderr = '';
+          let output = '';
+
+          const handle = (chunk: Buffer): void => {
+            output += chunk.toString('utf8');
+            for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+              if (!line.trim()) continue;
+              out.appendLine(line);
+              const m = /Progress:\s*(\d+)\/(\d+)/.exec(line);
+              if (!m) continue;
+              const sent = Number(m[1]);
+              const total = Number(m[2]) || 1;
+              const percent = Math.min(100, Math.floor((sent * 100) / total));
+              status.text = `$(cloud-download) CAN ${progressBar(percent)} ${percent}%`;
+              status.tooltip = `${(sent / 1024).toFixed(1)} / ${(total / 1024).toFixed(1)} KB`;
+              if (percent !== lastPercent) {
+                progress.report({
+                  message: `${percent}%  ${(sent / 1024).toFixed(1)}/${(total / 1024).toFixed(1)} KB`,
+                  increment: Math.max(0, percent - Math.max(0, lastPercent))
+                });
+                lastPercent = percent;
+              }
             }
-          }
-        };
+          };
 
-        child.stdout.on('data', handle);
-        child.stderr.on('data', (chunk: Buffer) => {
-          stderr += chunk.toString('utf8');
-          handle(chunk);
-        });
-        token.onCancellationRequested(() => child.kill());
-        child.on('error', (err) => {
-          out.appendLine(`[download] 启动失败: ${err.message}`);
-          resolve(false);
-        });
-        child.on('close', (code) => {
-          // 下载器结束时会等待按键，无控制台时 ReadKey 抛异常并返回非 0 退出码，
-          // 因此以输出中的“下载成功”为准。
-          const succeeded = code === 0 || /下载成功/.test(output);
-          if (succeeded) {
-            out.appendLine('[download] 下载完成');
-          } else {
-            out.appendLine(`[download] 下载失败，退出码 ${code}${stderr ? `: ${stderr.trim()}` : ''}`);
-          }
-          resolve(succeeded);
-        });
-      })
-  );
+          child.stdout.on('data', handle);
+          child.stderr.on('data', (chunk: Buffer) => {
+            stderr += chunk.toString('utf8');
+            handle(chunk);
+          });
+          token.onCancellationRequested(() => child.kill());
+          child.on('error', (err) => {
+            out.appendLine(`[download] 启动失败: ${err.message}`);
+            resolve(false);
+          });
+          child.on('close', (code) => {
+            // 下载器结束时会等待按键，无控制台时 ReadKey 抛异常并返回非 0 退出码，
+            // 因此以输出中的“下载成功”为准。
+            const succeeded = code === 0 || /下载成功/.test(output);
+            if (succeeded) {
+              out.appendLine('[download] 下载完成');
+            } else {
+              out.appendLine(`[download] 下载失败，退出码 ${code}${stderr ? `: ${stderr.trim()}` : ''}`);
+            }
+            resolve(succeeded);
+          });
+        })
+    );
+  } finally {
+    status.dispose();
+  }
 
   if (ok) {
     void vscode.window.showInformationMessage(`CAN 下载完成: ${path.basename(firmware)}`);
