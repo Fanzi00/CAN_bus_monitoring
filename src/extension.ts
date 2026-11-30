@@ -34,7 +34,11 @@ export function activate(context: vscode.ExtensionContext): void {
   clearButton.text = '$(clear-all)';
   clearButton.tooltip = 'CAN 监控: 清空监控变量';
   clearButton.command = 'canMonitor.clearWatch';
-  context.subscriptions.push(addButton, refreshButton, clearButton);
+  const stopButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 96);
+  stopButton.text = '$(debug-stop) 停止监视';
+  stopButton.tooltip = 'CAN 监控: 停止监视并断开连接';
+  stopButton.command = 'canMonitor.disconnect';
+  context.subscriptions.push(addButton, refreshButton, clearButton, stopButton);
 
   const updateStatus = (): void => {
     if (registry.session) {
@@ -44,6 +48,7 @@ export function activate(context: vscode.ExtensionContext): void {
       addButton.show();
       refreshButton.show();
       clearButton.show();
+      stopButton.show();
     } else {
       status.text = '$(plug) CAN 监控: 连接目标';
       status.tooltip = '连接 CAN 监控目标并开始监视变量';
@@ -51,6 +56,7 @@ export function activate(context: vscode.ExtensionContext): void {
       addButton.hide();
       refreshButton.hide();
       clearButton.hide();
+      stopButton.hide();
     }
   };
   updateStatus();

@@ -102,6 +102,11 @@
       ],
       "view/title": [
         {
+          "command": "canMonitor.disconnect",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@0"
+        },
+        {
           "command": "canMonitor.download",
           "when": "view == canMonitor.watch",
           "group": "navigation@1"
