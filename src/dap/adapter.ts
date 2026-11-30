@@ -393,7 +393,7 @@ export class CanDebugSession extends DebugSession {
     this.stopRefreshTimer();
     this.refreshTimer = setInterval(() => {
       if (!this.monitor) return;
-      this.sendEvent(new InvalidatedEvent(['variables', 'watch'], 1));
+      this.sendEvent(new InvalidatedEvent(['watch'], 1));
     }, this.refreshMs);
     this.refreshTimer.unref?.();
   }
