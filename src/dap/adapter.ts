@@ -278,6 +278,7 @@ export class CanDebugSession extends DebugSession {
     const monitor = this.monitor;
     const symbols = this.symbols;
     if (!monitor || !symbols) {
+      this.log(`求值失败 ${args.expression}: 监控会话尚未启动`);
       this.sendErrorResponse(response, 1, '监控会话尚未启动');
       return;
     }
@@ -303,6 +304,7 @@ export class CanDebugSession extends DebugSession {
         memoryReference: node.addr !== undefined ? `0x${node.addr.toString(16).toUpperCase()}` : undefined
       };
       this.sendResponse(response);
+      this.log(`求值 ${args.expression} = ${String(value).slice(0, 60)}`);
     } catch (err) {
       // 监视面板会周期刷新，失败时返回占位值而不是错误响应，避免大量超时弹窗。
       const message = (err as Error).message;
@@ -391,7 +393,17 @@ export class CanDebugSession extends DebugSession {
 
   private startRefreshTimer(): void {
     this.stopRefreshTimer();
-    if (this.refreshMs <= 0) return;
+    if (this.refreshMs <= 0) {
+      // 自动刷新关闭时，启动后补发两次失效事件，避免客户端在会话完全就绪前
+      // 把监视表达式判成“不可用”后不再重试。
+      for (const delay of [1500, 4000]) {
+        const timer = setTimeout(() => {
+          if (this.monitor) this.sendEvent(new InvalidatedEvent(['watch'], 1));
+        }, delay);
+        timer.unref?.();
+      }
+      return;
+    }
     this.refreshTimer = setInterval(() => {
       if (!this.monitor) return;
       this.sendEvent(new InvalidatedEvent(['watch'], 1));

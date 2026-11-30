@@ -73,6 +73,13 @@
           "when": "view == canMonitor.watch",
           "group": "navigation@2"
         }
+      ],
+      "debug/toolbar": [
+        {
+          "command": "canMonitor.refreshWatch",
+          "when": "debugType == 'can-monitor'",
+          "group": "navigation"
+        }
       ]
     },
     "viewsContainers": {
