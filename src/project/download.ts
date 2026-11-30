@@ -122,8 +122,10 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
         });
         let lastPercent = -1;
         let stderr = '';
+        let output = '';
 
         const handle = (chunk: Buffer): void => {
+          output += chunk.toString('utf8');
           for (const line of chunk.toString('utf8').split(/\r?\n/)) {
             if (!line.trim()) continue;
             out.appendLine(line);
@@ -149,12 +151,15 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
           resolve(false);
         });
         child.on('close', (code) => {
-          if (code === 0) {
+          // 下载器结束时会等待按键，无控制台时 ReadKey 抛异常并返回非 0 退出码，
+          // 因此以输出中的“下载成功”为准。
+          const succeeded = code === 0 || /下载成功/.test(output);
+          if (succeeded) {
             out.appendLine('[download] 下载完成');
           } else {
             out.appendLine(`[download] 下载失败，退出码 ${code}${stderr ? `: ${stderr.trim()}` : ''}`);
           }
-          resolve(code === 0);
+          resolve(succeeded);
         });
       })
   );
