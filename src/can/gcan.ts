@@ -42,6 +42,10 @@ function loadKoffi(): typeof import('koffi') {
   }
 }
 
+// koffi 的命名类型在同一进程内只能注册一次，重复打开设备（如重试调试、先诊断再调试）会报
+// Duplicate type name。这里按 DLL 路径缓存 API，并复用已注册的类型。
+const apiCache = new Map<string, GcanApi>();
+
 function uniqueExisting(files: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -249,32 +253,49 @@ export class GcanTransport implements CanTransport {
   }
 
   private loadApi(dllPath: string): GcanApi {
+    const cacheKey = dllPath.toLowerCase();
+    const cached = apiCache.get(cacheKey);
+    if (cached) return cached;
+
     const koffi = loadKoffi();
-    const CanObj = koffi.struct('CAN_OBJ_GCAN', {
-      ID: 'uint32',
-      TimeStamp: 'uint32',
-      TimeFlag: 'uint8',
-      SendType: 'uint8',
-      RemoteFlag: 'uint8',
-      ExternFlag: 'uint8',
-      DataLen: 'uint8',
-      Data: koffi.array('uint8', 8, 'Array'),
-      Reserved: koffi.array('uint8', 3, 'Array')
-    });
-    const InitConfig = koffi.struct('INIT_CONFIG_GCAN', {
-      AccCode: 'uint32',
-      AccMask: 'uint32',
-      Reserved: 'uint32',
-      Filter: 'uint8',
-      Timing0: 'uint8',
-      Timing1: 'uint8',
-      Mode: 'uint8'
-    });
-    const BoardInfo = koffi.struct('BOARD_INFO_GCAN', {
-      Str_Serial_Num: koffi.array('uint8', 20, 'Array'),
-      Str_hw_Type: koffi.array('uint8', 40, 'Array'),
-      Reserved: koffi.array('uint16', 4, 'Array')
-    });
+    const named = (name: string, factory: () => ReturnType<typeof koffi.struct>): ReturnType<typeof koffi.struct> => {
+      try {
+        return koffi.resolve(name);
+      } catch {
+        return factory();
+      }
+    };
+    const CanObj = named('CAN_OBJ_GCAN', () =>
+      koffi.struct('CAN_OBJ_GCAN', {
+        ID: 'uint32',
+        TimeStamp: 'uint32',
+        TimeFlag: 'uint8',
+        SendType: 'uint8',
+        RemoteFlag: 'uint8',
+        ExternFlag: 'uint8',
+        DataLen: 'uint8',
+        Data: koffi.array('uint8', 8, 'Array'),
+        Reserved: koffi.array('uint8', 3, 'Array')
+      })
+    );
+    const InitConfig = named('INIT_CONFIG_GCAN', () =>
+      koffi.struct('INIT_CONFIG_GCAN', {
+        AccCode: 'uint32',
+        AccMask: 'uint32',
+        Reserved: 'uint32',
+        Filter: 'uint8',
+        Timing0: 'uint8',
+        Timing1: 'uint8',
+        Mode: 'uint8'
+      })
+    );
+    const BoardInfo = named('BOARD_INFO_GCAN', () =>
+      koffi.struct('BOARD_INFO_GCAN', {
+        Str_Serial_Num: koffi.array('uint8', 20, 'Array'),
+        Str_hw_Type: koffi.array('uint8', 40, 'Array'),
+        Reserved: koffi.array('uint16', 4, 'Array')
+      })
+    );
 
     let lib: ReturnType<typeof koffi.load>;
     try {
@@ -283,7 +304,7 @@ export class GcanTransport implements CanTransport {
       const hint = path.dirname(dllPath);
       throw new Error(`加载 ECanVci64.dll 失败：${(err as Error).message}\n请确认 ${hint} 下同时存在 CHUSBDLL64.dll 和 VC++2013 运行库。`);
     }
-    return {
+    const api: GcanApi = {
       lib,
       CanObj,
       InitConfig,
@@ -302,6 +323,8 @@ export class GcanTransport implements CanTransport {
       free: koffi.free as unknown as GcanApi['free'],
       as: koffi.as as unknown as GcanApi['as']
     };
+    apiCache.set(cacheKey, api);
+    return api;
   }
 
   private receiveLoop(): void {
