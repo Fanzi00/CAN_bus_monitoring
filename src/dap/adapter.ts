@@ -3,9 +3,7 @@ import * as path from 'path';
 import {
   DebugSession,
   InitializedEvent,
-  InvalidatedEvent,
   OutputEvent,
-  Scope,
   StackFrame,
   StoppedEvent,
   TerminatedEvent,
@@ -87,7 +85,6 @@ export class CanDebugSession extends DebugSession {
     response.body.supportsSetExpression = true;
     response.body.supportsTerminateRequest = true;
     response.body.supportsRestartRequest = false;
-    (response.body as DebugProtocol.Capabilities & { supportsInvalidatedEvent?: boolean }).supportsInvalidatedEvent = true;
     response.body.supportTerminateDebuggee = true;
     this.sendResponse(response);
   }
@@ -393,7 +390,9 @@ export class CanDebugSession extends DebugSession {
     this.stopRefreshTimer();
     this.refreshTimer = setInterval(() => {
       if (!this.monitor) return;
-      this.sendEvent(new InvalidatedEvent(['watch'], 1));
+      // 重复的 stopped 事件会让客户端重新求值监视表达式，且不会重建监视列表；
+      // 用 InvalidatedEvent 时 Trae 会清空正在输入的监视内容。
+      this.sendStopped('pause');
     }, this.refreshMs);
     this.refreshTimer.unref?.();
   }
