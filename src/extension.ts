@@ -75,6 +75,13 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showErrorMessage(`CAN 下载失败: ${error.message}`);
       }
     }),
+    vscode.commands.registerCommand('canMonitor.refreshWatch', () => {
+      if (!activeSession) {
+        void vscode.window.showInformationMessage('CAN 监控: 请先启动调试会话。');
+        return;
+      }
+      activeSession.refreshWatchNow();
+    }),
     vscode.commands.registerCommand('canMonitor.startDebug', async () => {
       if (vscode.debug.activeDebugSession?.type === 'can-monitor') {
         void vscode.commands.executeCommand('canMonitor.watch.focus');
@@ -100,13 +107,18 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   const nativeDir = vscode.Uri.joinPath(context.globalStorageUri, 'native').fsPath;
+  let activeSession: CanDebugSession | undefined;
   const factory: vscode.DebugAdapterDescriptorFactory = {
     createDebugAdapterDescriptor(): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
       const session = new CanDebugSession({ registry, nativeDir, log });
+      activeSession = session;
       const adapter: vscode.DebugAdapter = {
         onDidSendMessage: (listener, thisArgs) => session.onDidSendMessage(listener, thisArgs),
         handleMessage: (message) => session.handleMessage(message as never),
-        dispose: () => session.dispose()
+        dispose: () => {
+          if (activeSession === session) activeSession = undefined;
+          session.dispose();
+        }
       };
       return new vscode.DebugAdapterInlineImplementation(adapter);
     }

@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   DebugSession,
   InitializedEvent,
+  InvalidatedEvent,
   OutputEvent,
   StackFrame,
   StoppedEvent,
@@ -39,6 +40,7 @@ export interface CanLaunchArguments extends DebugProtocol.LaunchRequestArguments
   snapshotBaseId?: number;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  autoRefreshMs?: number;
   mockMemoryFile?: string;
   gcanDllDir?: string;
 }
@@ -85,6 +87,7 @@ export class CanDebugSession extends DebugSession {
     response.body.supportsSetExpression = true;
     response.body.supportsTerminateRequest = true;
     response.body.supportsRestartRequest = false;
+    (response.body as DebugProtocol.Capabilities & { supportsInvalidatedEvent?: boolean }).supportsInvalidatedEvent = true;
     response.body.supportTerminateDebuggee = true;
     this.sendResponse(response);
   }
@@ -140,7 +143,7 @@ export class CanDebugSession extends DebugSession {
       this.refs.set(GLOBALS_REF, { scope: true });
       this.launched = true;
       this.announcedStop = false;
-      this.refreshMs = Math.max(500, args.pollIntervalMs ?? 600);
+      this.refreshMs = args.autoRefreshMs ?? 0;
       this.deps.registry.setSession(monitor);
 
       this.sendResponse(response);
@@ -388,13 +391,17 @@ export class CanDebugSession extends DebugSession {
 
   private startRefreshTimer(): void {
     this.stopRefreshTimer();
+    if (this.refreshMs <= 0) return;
     this.refreshTimer = setInterval(() => {
       if (!this.monitor) return;
-      // 重复的 stopped 事件会让客户端重新求值监视表达式，且不会重建监视列表；
-      // 用 InvalidatedEvent 时 Trae 会清空正在输入的监视内容。
-      this.sendStopped('pause');
+      this.sendEvent(new InvalidatedEvent(['watch'], 1));
     }, this.refreshMs);
     this.refreshTimer.unref?.();
+  }
+
+  /** 手动刷新监视面板：发一次失效事件，让客户端重新求值。 */
+  refreshWatchNow(): void {
+    if (this.monitor) this.sendEvent(new InvalidatedEvent(['watch'], 1));
   }
 
   private stopRefreshTimer(): void {

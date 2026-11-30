@@ -44,6 +44,11 @@
         "icon": "$(cloud-download)"
       },
       {
+        "command": "canMonitor.refreshWatch",
+        "title": "CAN 监控: 刷新监视变量",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "canMonitor.startDebug",
         "title": "CAN 监控: 启动监控调试",
         "icon": "$(debug-start)"
@@ -62,6 +67,11 @@
           "command": "canMonitor.download",
           "when": "view == canMonitor.watch",
           "group": "navigation@1"
+        },
+        {
+          "command": "canMonitor.refreshWatch",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@2"
         }
       ]
     },
