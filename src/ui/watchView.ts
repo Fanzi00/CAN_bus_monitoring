@@ -14,6 +14,7 @@ interface WatchNode {
   key: string;
   label: string;
   expression: string;
+  root: string;
   node?: VarNode;
   error?: string;
   type?: string;
@@ -71,7 +72,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       item.description = element.error;
       item.iconPath = new vscode.ThemeIcon('error');
     } else {
-      item.description = this.values.get(element.key) ?? '';
+      item.description = this.values.get(element.node?.path ?? element.expression) ?? '';
       item.iconPath = new vscode.ThemeIcon(collapsible !== vscode.TreeItemCollapsibleState.None ? 'symbol-struct' : 'symbol-variable');
       const addr = element.node?.addr !== undefined ? `0x${element.node.addr.toString(16).toUpperCase()}` : '';
       item.tooltip = [
@@ -91,9 +92,10 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     if (!element) return this.roots;
     if (!element.node) return [];
     return childrenOf(element.node).map((child) => ({
-      key: child.path,
+      key: `${element.root}::${child.path}`,
       label: child.name,
       expression: child.path,
+      root: element.root,
       node: child,
       type: typeLabel(child),
       isRoot: false
@@ -108,6 +110,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
           key: `root:${expression}`,
           label: expression,
           expression,
+          root: expression,
           error: '未连接',
           isRoot: true
         };
@@ -118,6 +121,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
           key: `root:${expression}`,
           label: expression,
           expression,
+          root: expression,
           node,
           type: typeLabel(node),
           isRoot: true
@@ -127,6 +131,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
           key: `root:${expression}`,
           label: expression,
           expression,
+          root: expression,
           error: (err as Error).message,
           isRoot: true
         };
@@ -155,9 +160,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
           this.values.set(node.path, await formatNodeValue(node, session));
         })
       );
-      for (const root of this.roots) {
-        if (root.node) this.values.set(root.key, this.values.get(root.node.path) ?? '');
-      }
       this.changed.fire(undefined);
     } finally {
       this.busy = false;
@@ -216,7 +218,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     }
     const target = node?.node;
     if (!node || !target || target.addr === undefined) return;
-    const current = this.values.get(node.key) ?? '';
+    const current = this.values.get(target.path) ?? '';
     const input = await vscode.window.showInputBox({
       title: `修改 ${target.path}`,
       prompt: `类型 ${typeLabel(target)}，支持十进制 / 0x 十六进制${target.bitSize ? '（位域）' : ''}`,
@@ -226,7 +228,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     if (input === undefined) return;
     try {
       const value = await writeNodeValue(target, input, session);
-      this.values.set(node.key, value);
+      this.values.set(target.path, value);
       this.changed.fire(undefined);
       vscode.window.setStatusBarMessage(`已写入 ${target.path} = ${value}`, 2500);
     } catch (err) {
