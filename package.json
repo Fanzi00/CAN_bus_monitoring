@@ -32,7 +32,7 @@
       {
         "command": "canMonitor.adapt",
         "title": "CAN 监控: 适配当前工程",
-        "icon": "$(plug)"
+        "icon": "$(tools)"
       },
       {
         "command": "canMonitor.diagnose",
@@ -98,24 +98,34 @@
       ],
       "view/title": [
         {
-          "command": "canMonitor.addWatch",
+          "command": "canMonitor.connect",
           "when": "view == canMonitor.watch",
           "group": "navigation@1"
         },
         {
-          "command": "canMonitor.refresh",
+          "command": "canMonitor.adapt",
           "when": "view == canMonitor.watch",
           "group": "navigation@2"
         },
         {
-          "command": "canMonitor.disconnect",
+          "command": "canMonitor.addWatch",
           "when": "view == canMonitor.watch",
           "group": "navigation@3"
         },
         {
-          "command": "canMonitor.download",
+          "command": "canMonitor.refresh",
           "when": "view == canMonitor.watch",
           "group": "navigation@4"
+        },
+        {
+          "command": "canMonitor.disconnect",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@5"
+        },
+        {
+          "command": "canMonitor.download",
+          "when": "view == canMonitor.watch",
+          "group": "navigation@6"
         }
       ],
       "view/item/context": [

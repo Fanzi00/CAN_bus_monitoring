@@ -24,6 +24,7 @@ export interface MonitorOptions extends CanTransportOptions {
   adapter: 'gcan' | 'mock';
   requestId?: number;
   responseId?: number;
+  tableId?: number;
   timeoutMs?: number;
   pollIntervalMs?: number;
   cacheTtlMs?: number;
@@ -61,7 +62,9 @@ interface InfoWaiter {
 
 export class MonitorSession {
   readonly symbols: DwarfSymbols;
-  readonly options: Required<Pick<MonitorOptions, 'requestId' | 'responseId' | 'timeoutMs' | 'pollIntervalMs' | 'cacheTtlMs'>>;
+  readonly options: Required<
+    Pick<MonitorOptions, 'requestId' | 'responseId' | 'tableId' | 'timeoutMs' | 'pollIntervalMs' | 'cacheTtlMs'>
+  >;
   info?: AgentInfo;
   adapterInfo?: AdapterInfo;
 
@@ -69,7 +72,8 @@ export class MonitorSession {
   private pending = new Map<number, Job>();
   private queue: Job[] = [];
   private active = 0;
-  private readonly window = 4;
+  // 代理每次只处理一条请求帧（接收缓冲按 ID 覆盖），并发发送会互相丢弃。
+  private readonly window = 1;
   private nextSeq = 1;
   private cache = new Map<string, { data: Buffer; time: number }>();
   private inflight = new Map<string, Promise<Buffer>>();
@@ -97,12 +101,14 @@ export class MonitorSession {
   };
   private snapshotWaiters = new Map<string, { resolve: (data: Buffer) => void; reject: (err: Error) => void }>();
   private snapshotBuffers = new Map<string, Buffer>();
+  private snapshotFailures = 0;
 
   constructor(symbols: DwarfSymbols, options: MonitorOptions) {
     this.symbols = symbols;
     this.options = {
       requestId: options.requestId ?? DEFAULT_IDS.request,
       responseId: options.responseId ?? DEFAULT_IDS.response,
+      tableId: options.tableId ?? DEFAULT_IDS.table,
       timeoutMs: options.timeoutMs ?? 1000,
       pollIntervalMs: options.pollIntervalMs ?? 200,
       cacheTtlMs: options.cacheTtlMs ?? Math.max(60, options.pollIntervalMs ?? 200)
@@ -246,9 +252,15 @@ export class MonitorSession {
   async read(addr: number, len: number, fresh = false): Promise<Buffer> {
     if (len <= 0) return Buffer.alloc(0);
     if (len > 0x1000) throw new Error('单次读取长度过大');
+    const wholeKey = `${addr}:${len}`;
+    if (!fresh) {
+      // 多字节读取也要走整块缓存，否则数组预览每个刷新周期都会重新发 READ。
+      const cached = this.cache.get(wholeKey);
+      if (cached && Date.now() - cached.time <= this.cacheTtl()) return cached.data;
+    }
     if (len <= 2) {
       const data = await this.enqueueRead(addr, len, fresh);
-      if (!fresh) this.cache.set(`${addr}:${len}`, { data, time: Date.now() });
+      if (!fresh) this.cache.set(wholeKey, { data, time: Date.now() });
       return data;
     }
     const chunks: Array<Promise<Buffer>> = [];
@@ -310,9 +322,15 @@ export class MonitorSession {
       try {
         if (!this.snapshot.configured) await this.configureSnapshot();
         this.primeSnapshotCache(await this.readSnapshotSample());
+        this.snapshotFailures = 0;
       } catch (err) {
-        this.snapshot.configured = false;
-        this.log(`快照轮询失败: ${(err as Error).message}`);
+        // 单次采样失败（主循环忙）不应立刻重建整张表，连续失败才回退。
+        this.snapshotFailures++;
+        if (this.snapshotFailures >= 3) {
+          this.snapshot.configured = false;
+          this.snapshotFailures = 0;
+          this.log(`快照轮询失败: ${(err as Error).message}`);
+        }
       } finally {
         this.snapshot.busy = false;
       }
@@ -328,13 +346,24 @@ export class MonitorSession {
     this.snapshot.running = false;
     this.snapshot.key = '';
     this.snapshot.configured = false;
+    this.snapshotFailures = 0;
     this.snapshotBuffers.clear();
+  }
+
+  /** 快照表是否已启用（启用后变量值来自批量快照，不再逐条 READ）。 */
+  get snapshotActive(): boolean {
+    return this.snapshot.configured && this.snapshot.running;
   }
 
   private isSnapshotRam(addr: number, len: number): boolean {
     if (addr < 0) return false;
-    const local = addr >= MON.ramLocalBase && addr + len <= MON.ramLocalLimit;
-    const ahb = addr >= MON.ramAhbBase && addr + len <= MON.ramAhbLimit;
+    // 代理按 CAN_MONITOR_RAM_PROFILE 决定可用范围（默认 32K 本地 + 32K AHB），
+    // 这里跟随 INFO 返回的 profile，避免漏掉高地址变量。
+    const profile = this.info?.ramProfile ?? 3;
+    const localLimit = 0x10004000 + (profile & 1 ? 0x4000 : 0);
+    const ahbLimit = 0x20080000 + (profile & 2 ? 0x4000 : 0);
+    const local = addr >= MON.ramLocalBase && addr + len <= localLimit;
+    const ahb = addr >= MON.ramAhbBase && addr + len <= ahbLimit;
     return local || ahb;
   }
 
@@ -347,10 +376,12 @@ export class MonitorSession {
       try {
         await this.sendTableFrame(buildTableBegin(this.allocSeq(), generation, count), 0xd0);
         for (let slot = 0; slot < count; slot++) {
+          // 表条目由代理在 0x7F2 上接收（MON_REQ_ID 上会被直接忽略）。
           await this.sendTableFrame(
             buildTableEntry(slot, entries[slot].addr, entries[slot].len, generation, attempt),
             0xd1,
-            slot
+            slot,
+            this.options.tableId
           );
         }
         const crc = crc16Table(entries.map((entry, slot) => ({ slot, addr: entry.addr, len: entry.len })));
@@ -368,7 +399,7 @@ export class MonitorSession {
     throw lastError ?? new Error('快照表配置失败');
   }
 
-  private sendTableFrame(frame: Buffer, code: number, slot?: number): Promise<void> {
+  private sendTableFrame(frame: Buffer, code: number, slot?: number, id = this.options.requestId): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       if (this.controlWaiter) {
         reject(new Error('快照表配置忙'));
@@ -392,7 +423,7 @@ export class MonitorSession {
           reject(err);
         }
       };
-      this.transport.send(this.options.requestId, frame).catch((err) => {
+      this.transport.send(id, frame).catch((err) => {
         clearTimeout(timer);
         this.controlWaiter = undefined;
         reject(err as Error);
@@ -401,11 +432,16 @@ export class MonitorSession {
   }
 
   private async readSnapshotSample(): Promise<Buffer> {
-    try {
-      return await this.streamSnapshot();
-    } catch {
-      return await this.streamSnapshot();
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this.streamSnapshot();
+      } catch (err) {
+        lastError = err as Error;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
     }
+    throw lastError ?? new Error('快照采样失败');
   }
 
   private async streamSnapshot(): Promise<Buffer> {

@@ -7,6 +7,7 @@ export class MockTransport implements CanTransport {
   private memory = new Map<number, number>();
   private readonly requestId = 0x7f0;
   private readonly responseId = 0x7f1;
+  private readonly tableId = 0x7f2;
   private tableCount = 0;
   private tableGeneration = 0;
   private table: Array<{ addr: number; len: number }> = [];
@@ -43,8 +44,19 @@ export class MockTransport implements CanTransport {
   }
 
   async send(id: number, data: Buffer): Promise<void> {
-    if (id !== this.requestId) return;
-    setTimeout(() => this.handle(data), 1);
+    if (id === this.requestId) setTimeout(() => this.handle(data), 1);
+    else if (id === this.tableId) setTimeout(() => this.handleEntry(data), 1);
+  }
+
+  /** 表条目走单独的 CAN ID（与固件 MON_TABLE_ID 一致）。 */
+  private handleEntry(data: Buffer): void {
+    if (this.tableCount === 0 || data[6] !== this.tableGeneration) return;
+    const slot = data[0] | ((data[5] & 0x80) << 1);
+    const len = data[5] & 0x07;
+    const addr = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24);
+    const status = len === 1 || len === 2 || len === 4 ? 0 : 2;
+    if (status === 0 && this.table[slot]) this.table[slot] = { addr, len };
+    this.reply(this.responseId, [0xd1, slot & 0xff, status, this.tableGeneration, len, data[5], 3, 0]);
   }
 
   private reply(id: number, bytes: number[]): void {
@@ -55,15 +67,6 @@ export class MockTransport implements CanTransport {
 
   private handle(data: Buffer): void {
     const seq = data[1];
-    if (this.tableCount > 0 && data[0] < this.tableCount && data[6] === this.tableGeneration) {
-      const slot = data[0] | ((data[5] & 0x80) << 1);
-      const len = data[5] & 0x07;
-      const addr = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24);
-      const status = len === 1 || len === 2 || len === 4 ? 0 : 2;
-      if (status === 0 && this.table[slot]) this.table[slot] = { addr, len };
-      this.reply(this.responseId, [0xd1, slot & 0xff, status, this.tableGeneration, len, data[5], 3, 0]);
-      return;
-    }
     switch (data[0]) {
       case MON.cmdRead: {
         const addr = data[2] | (data[3] << 8) | (data[4] << 16) | (data[5] << 24);

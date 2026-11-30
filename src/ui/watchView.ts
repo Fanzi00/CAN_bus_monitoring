@@ -6,6 +6,7 @@ import {
   hasChildren,
   resolveExpression,
   typeLabel,
+  unwrapType,
   VarNode
 } from '../symbols/value';
 
@@ -157,13 +158,27 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       for (const root of this.roots) if (root.node) add(root.node, false);
       for (const node of this.expanded.values()) add(node, true);
       const table: Array<{ addr: number; len: number }> = [];
+      const pushChunks = (addr: number, size: number): void => {
+        for (let offset = 0; offset < size; offset += 2) {
+          table.push({ addr: addr + offset, len: Math.min(2, size - offset) });
+        }
+      };
+      // 数组根节点的字符串预览也走快照表，避免每个周期再发 READ。
+      const previewBytes = (node: VarNode): number => {
+        const type = unwrapType(node.type);
+        if (type.kind !== 'array' || type.counts.length !== 1 || type.elem.size !== 1) return 0;
+        return Math.min(type.counts[0], 48);
+      };
       for (const node of targets.values()) {
-        if (node.addr === undefined || hasChildren(node)) continue;
+        if (node.addr === undefined) continue;
+        const preview = previewBytes(node);
+        if (hasChildren(node)) {
+          if (preview > 0) pushChunks(node.addr, preview);
+          continue;
+        }
         const size = node.type.size || 0;
         if (size !== 1 && size !== 2 && size !== 4) continue;
-        for (let offset = 0; offset < size; offset += 2) {
-          table.push({ addr: node.addr + offset, len: Math.min(2, size - offset) });
-        }
+        pushChunks(node.addr, size);
       }
       session.syncSnapshotEntries(table);
       const list = Array.from(targets.values()).slice(0, MAX_REFRESH);
@@ -228,8 +243,9 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
 
   private restartTimer(): void {
     if (this.timer) clearInterval(this.timer);
-    const interval = Math.max(100, vscode.workspace.getConfiguration('canMonitor').get<number>('pollIntervalMs', 200));
-    this.timer = setInterval(() => void this.refreshValues(), interval);
+    const poll = Math.max(200, vscode.workspace.getConfiguration('canMonitor').get<number>('pollIntervalMs', 200));
+    // 数值基本都命中缓存（快照/TTL），界面刷新比采样周期更快，操作感更接近 Keil。
+    this.timer = setInterval(() => void this.refreshValues(), Math.max(100, Math.floor(poll / 2)));
   }
 
   dispose(): void {
