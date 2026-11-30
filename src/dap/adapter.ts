@@ -393,17 +393,9 @@ export class CanDebugSession extends DebugSession {
 
   private startRefreshTimer(): void {
     this.stopRefreshTimer();
-    if (this.refreshMs <= 0) {
-      // 自动刷新关闭时，启动后补发两次失效事件，避免客户端在会话完全就绪前
-      // 把监视表达式判成“不可用”后不再重试。
-      for (const delay of [1500, 4000]) {
-        const timer = setTimeout(() => {
-          if (this.monitor) this.sendEvent(new InvalidatedEvent(['watch'], 1));
-        }, delay);
-        timer.unref?.();
-      }
-      return;
-    }
+    // 自动刷新关闭时完全不主动发刷新事件，避免打断监视面板的输入；
+    // 值更新依靠手动刷新按钮或重新添加监视表达式。
+    if (this.refreshMs <= 0) return;
     this.refreshTimer = setInterval(() => {
       if (!this.monitor) return;
       this.sendEvent(new InvalidatedEvent(['watch'], 1));
