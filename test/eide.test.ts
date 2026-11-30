@@ -1,13 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import * as fs from 'fs';
 import { parse } from 'yaml';
 import { patchEide } from '../src/project/eide';
 
-const EIDE = 'D:\\Desktop\\test\\qi_spj\\.eide\\eide.yml';
+const SAMPLE = [
+  'version: "1.0"',
+  'virtualFolder:',
+  '  name: <virtual_root>',
+  '  files: []',
+  '  folders:',
+  '    - name: Source Code',
+  '      files: []',
+  '      folders: []',
+  'targets:',
+  '  FLASH:',
+  '    cppPreprocessAttrs:',
+  '      defineList: []',
+  '  RAM:',
+  '    cppPreprocessAttrs:',
+  '      defineList: []'
+].join('\n');
 
 describe('EIDE project patcher', () => {
   it('adds agent sources and defines once', () => {
-    const original = fs.readFileSync(EIDE, 'utf8');
+    const original = SAMPLE;
     const first = patchEide(original, {
       target: 'FLASH',
       files: ['Src/can_monitor_agent.c', 'Src/UartBridge.c'],

@@ -76,7 +76,7 @@ export class MonitorSession {
     this.options = {
       requestId: options.requestId ?? DEFAULT_IDS.request,
       responseId: options.responseId ?? DEFAULT_IDS.response,
-      timeoutMs: options.timeoutMs ?? 400,
+      timeoutMs: options.timeoutMs ?? 1000,
       pollIntervalMs: options.pollIntervalMs ?? 200,
       cacheTtlMs: options.cacheTtlMs ?? Math.max(60, options.pollIntervalMs ?? 200)
     };

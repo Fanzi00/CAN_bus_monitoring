@@ -159,7 +159,7 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
       channel: 0,
       deviceType: 0,
       pollIntervalMs: 200,
-      timeoutMs: 400
+      timeoutMs: 1000
     });
   }
 }
