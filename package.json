@@ -44,6 +44,16 @@
         "icon": "$(cloud-download)"
       },
       {
+        "command": "canMonitor.connect",
+        "title": "CAN 监控: 连接目标",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "canMonitor.disconnect",
+        "title": "CAN 监控: 断开连接",
+        "icon": "$(debug-disconnect)"
+      },
+      {
         "command": "canMonitor.startDebug",
         "title": "CAN 监控: 启动监控调试",
         "icon": "$(debug-start)"
@@ -92,24 +102,9 @@
       ],
       "view/title": [
         {
-          "command": "canMonitor.addWatch",
-          "when": "view == canMonitor.watch",
-          "group": "navigation@1"
-        },
-        {
-          "command": "canMonitor.refresh",
-          "when": "view == canMonitor.watch",
-          "group": "navigation@2"
-        },
-        {
-          "command": "canMonitor.clearWatch",
-          "when": "view == canMonitor.watch",
-          "group": "navigation@3"
-        },
-        {
           "command": "canMonitor.download",
           "when": "view == canMonitor.watch",
-          "group": "navigation@4"
+          "group": "navigation@1"
         }
       ],
       "view/item/context": [
@@ -146,7 +141,7 @@
     "viewsWelcome": [
       {
         "view": "canMonitor.watch",
-        "contents": "在下方添加要监控的变量表达式，例如 gSysInfo[0].vBps 或 key[0]。\n[添加监控变量](command:canMonitor.addWatch)\n[启动监控调试](command:canMonitor.startDebug)\n[适配当前工程](command:canMonitor.adapt)"
+        "contents": "连接目标后即可实时监视变量，不会打开调试界面。\n[连接目标](command:canMonitor.connect)\n[适配当前工程](command:canMonitor.adapt)\n连接后在状态栏点“添加变量”，例如 gSysInfo[0].vBps 或 key[0]。"
       }
     ],
     "debuggers": [

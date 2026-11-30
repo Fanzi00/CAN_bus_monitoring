@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { CanDebugSession } from './dap/adapter';
-import { MonitorRegistry } from './monitor/session';
+import { DwarfSymbols } from './dwarf/types';
+import { MonitorRegistry, MonitorSession } from './monitor/session';
 import { adaptProject, findElf, pickWorkspaceFolder } from './project/adapt';
 import { diagnoseAdapter } from './project/diagnose';
 import { downloadFirmware } from './project/download';
@@ -13,20 +14,43 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const registry = new MonitorRegistry();
   const log = (message: string): void => output.appendLine(`[can] ${message}`);
+  context.subscriptions.push({ dispose: () => void registry.session?.close() });
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  status.command = 'canMonitor.adapt';
+  status.command = 'canMonitor.connect';
   status.show();
   context.subscriptions.push(status);
+
+  // 监视面板的三个操作放到状态栏，不占用调试界面。
+  const addButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  addButton.text = '$(add) 添加变量';
+  addButton.tooltip = 'CAN 监控: 添加监控变量';
+  addButton.command = 'canMonitor.addWatch';
+  const refreshButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
+  refreshButton.text = '$(refresh)';
+  refreshButton.tooltip = 'CAN 监控: 刷新监视值';
+  refreshButton.command = 'canMonitor.refresh';
+  const clearButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 97);
+  clearButton.text = '$(clear-all)';
+  clearButton.tooltip = 'CAN 监控: 清空监控变量';
+  clearButton.command = 'canMonitor.clearWatch';
+  context.subscriptions.push(addButton, refreshButton, clearButton);
+
   const updateStatus = (): void => {
     if (registry.session) {
       status.text = '$(pulse) CAN: 已连接';
       status.tooltip = 'CAN 变量监控已连接，点击打开实时变量视图';
       status.command = 'canMonitor.watch.focus';
+      addButton.show();
+      refreshButton.show();
+      clearButton.show();
     } else {
-      status.text = '$(plug) CAN 监控: 适配工程';
-      status.tooltip = '为当前 EIDE 工程添加 CAN 变量监控支持';
-      status.command = 'canMonitor.adapt';
+      status.text = '$(plug) CAN 监控: 连接目标';
+      status.tooltip = '连接 CAN 监控目标并开始监视变量';
+      status.command = 'canMonitor.connect';
+      addButton.hide();
+      refreshButton.hide();
+      clearButton.hide();
     }
   };
   updateStatus();
@@ -81,6 +105,46 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('canMonitor.clearWatch', () => watch.clear()),
     vscode.commands.registerCommand('canMonitor.removeWatch', (node) => watch.removeWatch(node)),
     vscode.commands.registerCommand('canMonitor.setValue', (node) => watch.setValue(node)),
+    vscode.commands.registerCommand('canMonitor.connect', async () => {
+      if (registry.session) {
+        void vscode.commands.executeCommand('canMonitor.watch.focus');
+        return;
+      }
+      try {
+        const folder = pickWorkspaceFolder();
+        if (!folder) {
+          void vscode.window.showErrorMessage('CAN 监控: 请先打开工程文件夹。');
+          return;
+        }
+        const elf = await findElf(folder.uri.fsPath);
+        if (!elf) {
+          void vscode.window.showErrorMessage('CAN 监控: 未找到 AXF/ELF 文件，请先编译或设置 canMonitor.elfPath。');
+          return;
+        }
+        const symbols = DwarfSymbols.load(fs.readFileSync(elf));
+        const session = await MonitorSession.connect(symbols, {
+          adapter: 'gcan',
+          bitrate: 250000,
+          channel: 0,
+          deviceType: 0,
+          timeoutMs: 1000,
+          pollIntervalMs: vscode.workspace.getConfiguration('canMonitor').get<number>('pollIntervalMs', 200),
+          log
+        });
+        registry.setSession(session);
+        log(`已连接目标，AXF: ${elf}，全局变量 ${symbols.globals.length} 个`);
+      } catch (err) {
+        const error = err as Error;
+        log(`连接失败: ${error.stack ?? error.message}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(`CAN 连接失败: ${error.message}`);
+      }
+    }),
+    vscode.commands.registerCommand('canMonitor.disconnect', async () => {
+      const session = registry.session;
+      registry.setSession(undefined);
+      if (session) await session.close();
+    }),
     vscode.commands.registerCommand('canMonitor.startDebug', async () => {
       if (vscode.debug.activeDebugSession?.type === 'can-monitor') {
         void vscode.commands.executeCommand('canMonitor.watch.focus');

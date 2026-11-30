@@ -7,6 +7,11 @@ export class MockTransport implements CanTransport {
   private memory = new Map<number, number>();
   private readonly requestId = 0x7f0;
   private readonly responseId = 0x7f1;
+  private tableCount = 0;
+  private tableGeneration = 0;
+  private table: Array<{ addr: number; len: number }> = [];
+  private snapshotCursor = 0;
+  private snapshotConfigured = false;
 
   constructor(
     private readonly opts: CanTransportOptions,
@@ -50,6 +55,15 @@ export class MockTransport implements CanTransport {
 
   private handle(data: Buffer): void {
     const seq = data[1];
+    if (this.tableCount > 0 && data[0] < this.tableCount && data[6] === this.tableGeneration) {
+      const slot = data[0] | ((data[5] & 0x80) << 1);
+      const len = data[5] & 0x07;
+      const addr = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24);
+      const status = len === 1 || len === 2 || len === 4 ? 0 : 2;
+      if (status === 0 && this.table[slot]) this.table[slot] = { addr, len };
+      this.reply(this.responseId, [0xd1, slot & 0xff, status, this.tableGeneration, len, data[5], 3, 0]);
+      return;
+    }
     switch (data[0]) {
       case MON.cmdRead: {
         const addr = data[2] | (data[3] << 8) | (data[4] << 16) | (data[5] << 24);
@@ -92,10 +106,46 @@ export class MockTransport implements CanTransport {
         break;
       case MON.cmdOpen:
       case MON.cmdClose:
-      case MON.cmdSnapshotReadonly:
-      case MON.cmdTableBegin:
-      case MON.cmdTableCommit:
         break;
+      case MON.cmdTableBegin: {
+        this.tableGeneration = data[2];
+        this.tableCount = (data[3] | ((data[6] & 0x80) << 1)) + 1;
+        this.table = new Array(this.tableCount).fill(undefined).map(() => ({ addr: 0, len: 0 }));
+        this.snapshotConfigured = false;
+        this.snapshotCursor = 0;
+        this.reply(this.responseId, [0xd0, seq, 0, this.tableGeneration, (this.tableCount - 1) & 0xff, (this.tableCount - 1) >> 8, 3, 0]);
+        break;
+      }
+      case MON.cmdTableCommit:
+        this.snapshotConfigured = true;
+        this.snapshotCursor = 0;
+        this.reply(this.responseId, [0xd2, seq, 0, this.tableGeneration, (this.tableCount - 1) & 0xff, (this.tableCount - 1) >> 8, 3, 0]);
+        break;
+      case MON.cmdSnapshotReadonly: {
+        if (!this.snapshotConfigured) return;
+        const token = data[1];
+        const credits = data[3];
+        const firstFrame = data[4] | ((data[6] & 0x80) << 1);
+        if (firstFrame === 0) this.snapshotCursor = 0;
+        if (firstFrame !== this.snapshotCursor) return;
+        const payload = Buffer.alloc(this.table.reduce((sum, e) => sum + e.len, 0));
+        let offset = 0;
+        for (const entry of this.table) {
+          for (let i = 0; i < entry.len; i++) payload[offset++] = this.memory.get(entry.addr + i) ?? 0;
+        }
+        const frames = Math.ceil(payload.length / 5);
+        for (let i = 0; i < credits && this.snapshotCursor < frames; i++) {
+          const frame = this.snapshotCursor++;
+          const tx = Buffer.alloc(8);
+          tx[0] = token;
+          tx[1] = frame & 0x3f;
+          tx[2] = (frame >> 6) & 0x01;
+          payload.copy(tx, 3, frame * 5, Math.min(payload.length, frame * 5 + 5));
+          tx[7] = checksum(tx, 7);
+          this.onFrame({ id: 0x7f4 + (frame & 3), data: tx, ext: false });
+        }
+        break;
+      }
       default:
         break;
     }

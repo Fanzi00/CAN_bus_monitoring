@@ -9,8 +9,14 @@ import {
   buildInfo,
   buildNativeWrite,
   buildRead,
+  buildSnapshotReadonly,
+  buildTableBegin,
+  buildTableCommit,
+  buildTableEntry,
+  crc16Table,
   parseInfoAck,
   parseReadAck,
+  parseSnapshotFrame,
   parseWriteAck
 } from './protocol';
 
@@ -71,6 +77,27 @@ export class MonitorSession {
   private closed = false;
   private readonly log: (message: string) => void;
 
+  private snapshot = {
+    key: '',
+    entries: [] as Array<{ addr: number; len: number }>,
+    generation: 0,
+    token: 0,
+    bytes: 0,
+    frames: 0,
+    configured: false,
+    running: false,
+    busy: false,
+    timer: undefined as NodeJS.Timeout | undefined
+  };
+  private controlWaiter?: {
+    code: number;
+    slot?: number;
+    resolve: () => void;
+    reject: (err: Error) => void;
+  };
+  private snapshotWaiters = new Map<string, { resolve: (data: Buffer) => void; reject: (err: Error) => void }>();
+  private snapshotBuffers = new Map<string, Buffer>();
+
   constructor(symbols: DwarfSymbols, options: MonitorOptions) {
     this.symbols = symbols;
     this.options = {
@@ -110,6 +137,10 @@ export class MonitorSession {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.stopSnapshot();
+    for (const waiter of this.snapshotWaiters.values()) waiter.reject(new Error('监控会话已关闭'));
+    this.snapshotWaiters.clear();
+    if (this.controlWaiter) this.controlWaiter.reject(new Error('监控会话已关闭'));
     for (const job of this.pending.values()) {
       if (job.timer) clearTimeout(job.timer);
       job.reject(new Error('监控会话已关闭'));
@@ -246,6 +277,189 @@ export class MonitorSession {
     }
   }
 
+  /** 配置并启动快照表轮询，变量值会被批量写入缓存，后续读取直接命中缓存。 */
+  syncSnapshotEntries(entries: Array<{ addr: number; len: number }>): void {
+    const normalized: Array<{ addr: number; len: number }> = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      if (entry.len !== 1 && entry.len !== 2) continue;
+      if (!this.isSnapshotRam(entry.addr, entry.len)) continue;
+      const key = `${entry.addr}:${entry.len}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      normalized.push({ addr: entry.addr, len: entry.len });
+      if (normalized.length >= 64) break;
+    }
+    const key = normalized.map((entry) => `${entry.addr}:${entry.len}`).join(',');
+    if (key === this.snapshot.key && this.snapshot.running) return;
+    this.stopSnapshot();
+    this.snapshot.key = key;
+    this.snapshot.entries = normalized;
+    if (!normalized.length) return;
+    this.snapshot.running = true;
+    const tick = async (): Promise<void> => {
+      if (this.closed || this.snapshot.busy) return;
+      this.snapshot.busy = true;
+      try {
+        if (!this.snapshot.configured) await this.configureSnapshot();
+        this.primeSnapshotCache(await this.readSnapshotSample());
+      } catch (err) {
+        this.snapshot.configured = false;
+        this.log(`快照轮询失败: ${(err as Error).message}`);
+      } finally {
+        this.snapshot.busy = false;
+      }
+    };
+    this.snapshot.timer = setInterval(() => void tick(), Math.max(50, this.options.pollIntervalMs));
+    this.snapshot.timer.unref?.();
+    void tick();
+  }
+
+  stopSnapshot(): void {
+    if (this.snapshot.timer) clearInterval(this.snapshot.timer);
+    this.snapshot.timer = undefined;
+    this.snapshot.running = false;
+    this.snapshot.key = '';
+    this.snapshot.configured = false;
+    this.snapshotBuffers.clear();
+  }
+
+  private isSnapshotRam(addr: number, len: number): boolean {
+    if (addr < 0) return false;
+    const local = addr >= MON.ramLocalBase && addr + len <= MON.ramLocalLimit;
+    const ahb = addr >= MON.ramAhbBase && addr + len <= MON.ramAhbLimit;
+    return local || ahb;
+  }
+
+  private async configureSnapshot(): Promise<void> {
+    const entries = this.snapshot.entries;
+    const count = entries.length;
+    const generation = ((this.snapshot.generation + 1) & 0xff) || 1;
+    let lastError: Error | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.sendTableFrame(buildTableBegin(this.allocSeq(), generation, count), 0xd0);
+        for (let slot = 0; slot < count; slot++) {
+          await this.sendTableFrame(
+            buildTableEntry(slot, entries[slot].addr, entries[slot].len, generation, attempt),
+            0xd1,
+            slot
+          );
+        }
+        const crc = crc16Table(entries.map((entry, slot) => ({ slot, addr: entry.addr, len: entry.len })));
+        await this.sendTableFrame(buildTableCommit(this.allocSeq(), generation, count, crc), 0xd2);
+        this.snapshot.generation = generation;
+        this.snapshot.bytes = entries.reduce((sum, entry) => sum + entry.len, 0);
+        this.snapshot.frames = Math.ceil(this.snapshot.bytes / 5);
+        this.snapshot.configured = true;
+        this.log(`快照表已启用: ${count} 项, ${this.snapshot.bytes} 字节, ${this.snapshot.frames} 帧/次`);
+        return;
+      } catch (err) {
+        lastError = err as Error;
+      }
+    }
+    throw lastError ?? new Error('快照表配置失败');
+  }
+
+  private sendTableFrame(frame: Buffer, code: number, slot?: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      if (this.controlWaiter) {
+        reject(new Error('快照表配置忙'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (this.controlWaiter?.code === code) this.controlWaiter = undefined;
+        reject(new Error(`快照表命令 0x${code.toString(16).toUpperCase()} 无应答`));
+      }, Math.max(400, Math.floor(this.options.timeoutMs / 2)));
+      this.controlWaiter = {
+        code,
+        slot,
+        resolve: () => {
+          clearTimeout(timer);
+          this.controlWaiter = undefined;
+          resolve();
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          this.controlWaiter = undefined;
+          reject(err);
+        }
+      };
+      this.transport.send(this.options.requestId, frame).catch((err) => {
+        clearTimeout(timer);
+        this.controlWaiter = undefined;
+        reject(err as Error);
+      });
+    });
+  }
+
+  private async readSnapshotSample(): Promise<Buffer> {
+    try {
+      return await this.streamSnapshot();
+    } catch {
+      return await this.streamSnapshot();
+    }
+  }
+
+  private async streamSnapshot(): Promise<Buffer> {
+    const { frames, bytes, generation } = this.snapshot;
+    const token = ((this.snapshot.token + 1) & 0xff) || 1;
+    this.snapshot.token = token;
+    const out = Buffer.alloc(bytes);
+    let frame = 0;
+    while (frame < frames) {
+      const credits = Math.min(4, frames - frame);
+      await this.transport.send(
+        this.options.requestId,
+        buildSnapshotReadonly(token, generation, credits, frame)
+      );
+      for (let index = frame; index < frame + credits; index++) {
+        const payload = await this.waitSnapshotFrame(token, index);
+        const offset = index * 5;
+        if (offset < bytes) payload.copy(out, offset, 0, Math.min(5, bytes - offset));
+      }
+      frame += credits;
+    }
+    return out;
+  }
+
+  private waitSnapshotFrame(token: number, frame: number): Promise<Buffer> {
+    const key = `${token}:${frame}`;
+    const buffered = this.snapshotBuffers.get(key);
+    if (buffered) {
+      this.snapshotBuffers.delete(key);
+      return Promise.resolve(buffered);
+    }
+    return new Promise<Buffer>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.snapshotWaiters.delete(key);
+        reject(new Error(`快照帧 ${frame} 超时`));
+      }, Math.max(400, this.options.timeoutMs));
+      this.snapshotWaiters.set(key, {
+        resolve: (data) => {
+          clearTimeout(timer);
+          this.snapshotWaiters.delete(key);
+          resolve(data);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          this.snapshotWaiters.delete(key);
+          reject(err);
+        }
+      });
+    });
+  }
+
+  private primeSnapshotCache(data: Buffer): void {
+    const now = Date.now();
+    let offset = 0;
+    for (const entry of this.snapshot.entries) {
+      const bytes = Buffer.from(data.subarray(offset, offset + entry.len));
+      offset += entry.len;
+      this.cache.set(`${entry.addr}:${entry.len}`, { data: bytes, time: now });
+    }
+  }
+
   private pump(): void {
     if (this.closed) return;
     while (this.active < this.window && this.queue.length) {
@@ -293,9 +507,21 @@ export class MonitorSession {
   }
 
   private handleFrame(frame: CanFrame): void {
-    if (frame.id !== this.options.responseId) return;
     const data = frame.data;
     if (!data.length) return;
+    if (frame.id >= DEFAULT_IDS.snapshotBase && frame.id <= DEFAULT_IDS.snapshotBase + 3) {
+      this.handleSnapshotFrame(frame.id, data);
+      return;
+    }
+    if (frame.id !== this.options.responseId) return;
+    if (data[0] === 0xd0 || data[0] === 0xd1 || data[0] === 0xd2) {
+      const waiter = this.controlWaiter;
+      if (!waiter || waiter.code !== data[0]) return;
+      if (data[0] === 0xd1 && waiter.slot !== undefined && waiter.slot !== data[1]) return;
+      if (data[2] !== 0) waiter.reject(new Error(`快照表命令被拒绝 (status=${data[2]})`));
+      else waiter.resolve();
+      return;
+    }
     if (data[0] === MON.ackRead) {
       const ack = parseReadAck(data);
       if (!ack) return;
@@ -340,6 +566,20 @@ export class MonitorSession {
       this.infoWaiters.delete(data[1]);
       waiter.resolve(info);
     }
+  }
+
+  private handleSnapshotFrame(id: number, data: Buffer): void {
+    const parsed = parseSnapshotFrame(data);
+    if (!parsed) return;
+    const index = parsed.block * 4 + (id - DEFAULT_IDS.snapshotBase);
+    const key = `${parsed.token}:${index}`;
+    const waiter = this.snapshotWaiters.get(key);
+    if (waiter) {
+      waiter.resolve(parsed.payload);
+      return;
+    }
+    // 一次授权的多帧可能先于等待者到达，先缓存起来。
+    if (this.snapshotBuffers.size < 64) this.snapshotBuffers.set(key, parsed.payload);
   }
 
   private readStatusText(status: number, addr: number): string {

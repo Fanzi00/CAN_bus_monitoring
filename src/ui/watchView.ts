@@ -148,12 +148,25 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     this.busy = true;
     try {
       const targets = new Map<string, VarNode>();
-      const add = (node: VarNode): void => {
+      const add = (node: VarNode, withChildren: boolean): void => {
         if (node.addr !== undefined) targets.set(node.path, node);
-        for (const child of childrenOf(node)) targets.set(child.path, child);
+        if (!withChildren) return;
+        for (const child of childrenOf(node)) {
+          if (child.addr !== undefined) targets.set(child.path, child);
+        }
       };
-      for (const root of this.roots) if (root.node) add(root.node);
-      for (const node of this.expanded.values()) add(node);
+      for (const root of this.roots) if (root.node) add(root.node, false);
+      for (const node of this.expanded.values()) add(node, true);
+      const table: Array<{ addr: number; len: number }> = [];
+      for (const node of targets.values()) {
+        if (node.addr === undefined || hasChildren(node)) continue;
+        const size = node.type.size || 0;
+        if (size !== 1 && size !== 2 && size !== 4) continue;
+        for (let offset = 0; offset < size; offset += 2) {
+          table.push({ addr: node.addr + offset, len: Math.min(2, size - offset) });
+        }
+      }
+      session.syncSnapshotEntries(table);
       const list = Array.from(targets.values()).slice(0, MAX_REFRESH);
       await Promise.all(
         list.map(async (node) => {
