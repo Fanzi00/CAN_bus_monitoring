@@ -173,6 +173,7 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry):
   } else {
     const percent = Math.max(0, lastPercent);
     status.text = `$(cloud-download) CAN ${progressBar(percent)} ${percent}% ✗ 失败`;
+    void vscode.window.showErrorMessage('CAN 下载失败，请确认目标已进入 Boot 模式。');
   }
   setTimeout(() => status.dispose(), 6000);
 }
