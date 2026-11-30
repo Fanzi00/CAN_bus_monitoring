@@ -1,9 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  ContinuedEvent,
   DebugSession,
   InitializedEvent,
+  InvalidatedEvent,
   OutputEvent,
   Scope,
   StackFrame,
@@ -65,6 +65,8 @@ export class CanDebugSession extends DebugSession {
   private launched = false;
   private announcedStop = false;
   private elfPath = '';
+  private refreshTimer?: NodeJS.Timeout;
+  private refreshMs = 600;
   private readonly log: (message: string) => void;
 
   constructor(private readonly deps: CanDebugSessionDeps) {
@@ -85,6 +87,7 @@ export class CanDebugSession extends DebugSession {
     response.body.supportsSetExpression = true;
     response.body.supportsTerminateRequest = true;
     response.body.supportsRestartRequest = false;
+    (response.body as DebugProtocol.Capabilities & { supportsInvalidatedEvent?: boolean }).supportsInvalidatedEvent = true;
     response.body.supportTerminateDebuggee = true;
     this.sendResponse(response);
   }
@@ -140,6 +143,7 @@ export class CanDebugSession extends DebugSession {
       this.refs.set(GLOBALS_REF, { scope: true });
       this.launched = true;
       this.announcedStop = false;
+      this.refreshMs = Math.max(500, args.pollIntervalMs ?? 600);
       this.deps.registry.setSession(monitor);
 
       this.sendResponse(response);
@@ -156,6 +160,7 @@ export class CanDebugSession extends DebugSession {
         )
       );
       this.log(`session started, globals=${symbols.globals.length}`);
+      this.startRefreshTimer();
     } catch (err) {
       if (monitor) {
         try {
@@ -182,7 +187,7 @@ export class CanDebugSession extends DebugSession {
   }
 
   protected override threadsRequest(response: DebugProtocol.ThreadsResponse): void {
-    response.body = { threads: [new Thread(1, 'CAN 目标 (运行中)')] };
+    response.body = { threads: [new Thread(1, 'CAN 目标 (运行中 · 仅监控)')] };
     this.sendResponse(response);
   }
 
@@ -360,7 +365,8 @@ export class CanDebugSession extends DebugSession {
 
   protected override continueRequest(response: DebugProtocol.ContinueResponse, _args: DebugProtocol.ContinueArguments): void {
     this.sendResponse(response);
-    this.sendEvent(new ContinuedEvent(1, true));
+    // CAN 无法暂停 CPU；保持“已停止”的视图状态，变量面板才能持续读取实时值。
+    this.sendEvent(new StoppedEvent('pause', 1));
   }
 
   protected override nextRequest(response: DebugProtocol.NextResponse, _args: DebugProtocol.NextArguments): void {
@@ -378,6 +384,20 @@ export class CanDebugSession extends DebugSession {
   protected override pauseRequest(response: DebugProtocol.PauseResponse, _args: DebugProtocol.PauseArguments): void {
     this.sendResponse(response);
     this.sendEvent(new StoppedEvent('pause', 1));
+  }
+
+  private startRefreshTimer(): void {
+    this.stopRefreshTimer();
+    this.refreshTimer = setInterval(() => {
+      if (!this.monitor) return;
+      this.sendEvent(new InvalidatedEvent(['variables', 'watch'], 1));
+    }, this.refreshMs);
+    this.refreshTimer.unref?.();
+  }
+
+  private stopRefreshTimer(): void {
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
+    this.refreshTimer = undefined;
   }
 
   private refFor(node: VarNode): number {
@@ -408,6 +428,7 @@ export class CanDebugSession extends DebugSession {
   }
 
   private async cleanup(): Promise<void> {
+    this.stopRefreshTimer();
     const monitor = this.monitor;
     this.monitor = undefined;
     this.launched = false;
