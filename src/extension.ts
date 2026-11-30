@@ -67,7 +67,7 @@ export function activate(context: vscode.ExtensionContext): void {
           void vscode.window.showErrorMessage('CAN 监控: 请先打开工程文件夹。');
           return;
         }
-        await downloadFirmware(folder.uri.fsPath, registry, output);
+        await downloadFirmware(folder.uri.fsPath, registry);
       } catch (err) {
         const error = err as Error;
         log(`下载失败: ${error.stack ?? error.message}`);

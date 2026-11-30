@@ -88,7 +88,7 @@ export function findFirmware(root: string): string | undefined {
   return found[0]?.file;
 }
 
-export async function downloadFirmware(root: string, registry: MonitorRegistry, out: vscode.OutputChannel): Promise<void> {
+export async function downloadFirmware(root: string, registry: MonitorRegistry): Promise<void> {
   const config = vscode.workspace.getConfiguration('canMonitor');
   const exe = findDownloader(root, config.get<string>('downloaderPath', '') || '');
   if (!exe) {
@@ -107,15 +107,11 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
   }
   const session = registry.session;
   if (session) {
-    out.appendLine('[download] 停止变量监控以释放 CAN 适配器');
     await session.close();
     registry.setSession(undefined);
   }
 
   const adapter = config.get<string>('downloadAdapter', 'gc') || 'gc';
-  out.appendLine(`[download] ${firmware}`);
-  out.appendLine(`[download] ${exe} --adapter ${adapter}`);
-  out.show(true);
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   status.text = '$(cloud-download) CAN 下载 0%';
@@ -133,14 +129,12 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
             windowsHide: true
           });
           let lastPercent = -1;
-          let stderr = '';
           let output = '';
 
           const handle = (chunk: Buffer): void => {
             output += chunk.toString('utf8');
             for (const line of chunk.toString('utf8').split(/\r?\n/)) {
               if (!line.trim()) continue;
-              out.appendLine(line);
               const m = /Progress:\s*(\d+)\/(\d+)/.exec(line);
               if (!m) continue;
               const sent = Number(m[1]);
@@ -159,25 +153,13 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
           };
 
           child.stdout.on('data', handle);
-          child.stderr.on('data', (chunk: Buffer) => {
-            stderr += chunk.toString('utf8');
-            handle(chunk);
-          });
+          child.stderr.on('data', handle);
           token.onCancellationRequested(() => child.kill());
-          child.on('error', (err) => {
-            out.appendLine(`[download] 启动失败: ${err.message}`);
-            resolve(false);
-          });
+          child.on('error', () => resolve(false));
           child.on('close', (code) => {
             // 下载器结束时会等待按键，无控制台时 ReadKey 抛异常并返回非 0 退出码，
             // 因此以输出中的“下载成功”为准。
-            const succeeded = code === 0 || /下载成功/.test(output);
-            if (succeeded) {
-              out.appendLine('[download] 下载完成');
-            } else {
-              out.appendLine(`[download] 下载失败，退出码 ${code}${stderr ? `: ${stderr.trim()}` : ''}`);
-            }
-            resolve(succeeded);
+            resolve(code === 0 || /下载成功/.test(output));
           });
         })
     );
@@ -188,6 +170,6 @@ export async function downloadFirmware(root: string, registry: MonitorRegistry, 
   if (ok) {
     void vscode.window.showInformationMessage(`CAN 下载完成: ${path.basename(firmware)}`);
   } else {
-    void vscode.window.showErrorMessage('CAN 下载失败，详情见“CAN 变量监控”输出面板。');
+    void vscode.window.showErrorMessage('CAN 下载失败，请确认目标已进入 Boot 模式。');
   }
 }
