@@ -154,7 +154,7 @@ function formatCharArray(node: VarNode, type: ArrayType, reader: ValueReader): P
       if (b === 0) break;
       s += b >= 32 && b < 127 ? String.fromCharCode(b) : '.';
     }
-    return `"${s}"`;
+    return s ? `"${s}"` : `{长度 ${buf.length}}`;
   });
 }
 
