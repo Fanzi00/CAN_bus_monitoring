@@ -82,6 +82,13 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     notes.push('未在 Keil 工程中找到宏，使用内置适配宏');
   }
 
+  // 代理默认按 CAN_SendXLen 发送；不同工程的发送接口各不相同，需要按实际定义选择。
+  const sendStyle = await detectCanSendStyle(root);
+  if (sendStyle && !defines.some((d) => /^CAN_MONITOR_CAN1_SEND_STYLE\b/i.test(d))) {
+    defines.push(`CAN_MONITOR_CAN1_SEND_STYLE=${sendStyle.style}`);
+    notes.push(`已识别 CAN 发送接口 ${sendStyle.evidence}，使用发送样式 ${sendStyle.style}`);
+  }
+
   const yamlText = fs.readFileSync(eidePath, 'utf8');
   const patched = patchEide(yamlText, { files, defines, target });
   if (patched.changed) {
@@ -140,10 +147,10 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     ...(elf ? ['开始监控'] : []),
     '构建工程'
   ];
-  const action = await vscode.window.showInformationMessage(
-    `CAN 监控适配完成：${notes.join('；')}${retry ? '；请先重载窗口，让 EIDE 重新读取工程配置后再编译' : ''}`,
-    ...actions
-  );
+  const text = `CAN 监控适配完成：${notes.join('；')}${retry ? '；EIDE 会用内存中的工程模型回写配置，必须重载窗口后再编译' : ''}`;
+  const action = retry
+    ? await vscode.window.showWarningMessage(text, ...actions)
+    : await vscode.window.showInformationMessage(text, ...actions);
   if (action === '重载窗口') {
     void vscode.commands.executeCommand('workbench.action.reloadWindow');
   } else if (action === '构建工程') {
@@ -171,6 +178,37 @@ export function pickWorkspaceFolder(): vscode.WorkspaceFolder | undefined {
     if (folder) return folder;
   }
   return vscode.workspace.workspaceFolders?.[0];
+}
+
+/** 通过工程源码中真实存在的发送函数定义，判断代理应使用的 CAN 发送样式。 */
+async function detectCanSendStyle(root: string): Promise<{ style: number; evidence: string } | undefined> {
+  const candidates = [
+    { style: 1, evidence: 'CAN_SendXLen', re: /\bCAN_SendXLen\s*\([^;{]*\)\s*\{/ },
+    { style: 2, evidence: 'CAN_SendLen', re: /\bCAN_SendLen\s*\([^;{]*\)\s*\{/ },
+    { style: 3, evidence: 'CAN_Send', re: /\bCAN_Send\s*\([^;{]*\)\s*\{/ },
+    { style: 4, evidence: 'CAN1_SendMessage', re: /\bCAN1_SendMessage\s*\([^;{]*\)\s*\{/ }
+  ];
+  const uris = await vscode.workspace.findFiles(
+    '**/*.{c,h}',
+    '**/{build,out,Objects,.git,node_modules,.eide}/**',
+    400
+  );
+  const texts: string[] = [];
+  for (const uri of uris) {
+    if (!uri.fsPath.startsWith(root)) continue;
+    const base = path.basename(uri.fsPath).toLowerCase();
+    // 代理自身带有各发送样式的声明，不能作为识别依据
+    if (base === AGENT_NAME || base === 'uartbridge.c') continue;
+    try {
+      if (fs.statSync(uri.fsPath).size > 1024 * 1024) continue;
+      texts.push(fs.readFileSync(uri.fsPath, 'utf8'));
+    } catch {
+      // ignore
+    }
+  }
+  const joined = texts.join('\n');
+  const hit = candidates.find((c) => c.re.test(joined));
+  return hit ? { style: hit.style, evidence: hit.evidence } : undefined;
 }
 
 async function locateMainC(root: string): Promise<string | undefined> {
