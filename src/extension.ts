@@ -104,6 +104,14 @@ export function activate(context: vscode.ExtensionContext): Record<string, unkno
         void vscode.window.showErrorMessage(`CAN 适配器诊断失败: ${error.message}`);
       }
     }),
+    vscode.commands.registerCommand('canMonitor.apiHelp', async () => {
+      const file = vscode.Uri.joinPath(context.extensionUri, 'resources', 'API.md');
+      try {
+        await vscode.commands.executeCommand('markdown.showPreview', file);
+      } catch {
+        await vscode.window.showTextDocument(file);
+      }
+    }),
     vscode.commands.registerCommand('canMonitor.download', async () => {
       try {
         const folder = pickWorkspaceFolder();
