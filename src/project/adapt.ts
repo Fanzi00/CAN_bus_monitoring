@@ -4,8 +4,10 @@ import * as vscode from 'vscode';
 import * as jsonc from 'jsonc-parser';
 import { patchEide } from './eide';
 import { patchEideRomStart } from './eideMemory';
+import { patchKeilProjectXml } from './keilProject';
 import { ensureCanMonitorHook } from './mainHook';
-import { readKeilDefines } from './keil';
+import { findKeilProjectFile, readKeilDefines } from './keil';
+import { PatchOutcome, patchCanC, patchCanOpenC, readSource, writeSource } from './sourcePatch';
 
 const ADAPTED_DEFINES = [
   'CAN_MONITOR_NATIVE',
@@ -98,6 +100,40 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     notes.push('EIDE 工程已包含所需源码与宏');
   }
 
+  const keilProject = findKeilProjectFile(root, target);
+  if (keilProject) {
+    const xml = fs.readFileSync(keilProject, 'latin1');
+    const keilFiles = [{ name: AGENT_NAME, path: toWorkspaceRelative(root, agentDest) }];
+    if (adaptedByKeil) {
+      keilFiles.push({ name: 'UartBridge.c', path: toWorkspaceRelative(root, uartBridge) });
+    }
+    const result = patchKeilProjectXml(xml, { target, files: keilFiles, defines });
+    if (result.changed) {
+      fs.writeFileSync(keilProject, result.text, 'latin1');
+      notes.push(...result.notes);
+    } else {
+      notes.push('Keil 工程已包含所需源码与宏');
+    }
+  } else {
+    notes.push('未找到 uvprojx/uvproj，未同步 Keil 工程');
+  }
+
+  // Keil 侧让监控稳定的源码修复，插件侧必须同样应用，否则代理收不到/发不出应答。
+  const sourcePatches: Array<[string, (text: string) => PatchOutcome]> = [
+    ['can.c', patchCanC],
+    ['CanOpen.c', patchCanOpenC]
+  ];
+  for (const [name, patch] of sourcePatches) {
+    const file = path.join(srcDir, name);
+    if (!fs.existsSync(file)) continue;
+    const before = readSource(file);
+    const result = patch(before);
+    if (result.changed) {
+      writeSource(file, result.text);
+      notes.push(...result.notes);
+    }
+  }
+
   // 默认不改链接地址，保持与 Keil/现有 EIDE 工程一致；需要分离 Boot 时再配置 linkBase。
   const linkBase = vscode.workspace.getConfiguration('canMonitor').get<string>('linkBase', '') || '';
   if (linkBase) {
@@ -121,10 +157,13 @@ export async function adaptProject(context: vscode.ExtensionContext, out: vscode
     notes.push(`EIDE 工程未保存 ${missing.join(', ')}，请重载窗口后重新适配`);
   }
 
-  const mainText = fs.readFileSync(mainC, 'utf8');
+  const mainText = readSource(mainC);
+  if (mainText.includes('ï¿½')) {
+    notes.push(`${path.basename(mainC)} 中存在被写坏的字符，请先 git checkout -- ${toWorkspaceRelative(root, mainC)} 再重新适配`);
+  }
   const hooked = ensureCanMonitorHook(mainText);
   if (hooked.changed) {
-    fs.writeFileSync(mainC, hooked.text, 'utf8');
+    writeSource(mainC, hooked.text);
     notes.push(`已在 ${path.basename(mainC)} 中加入 CanMonitor_Process() 调用`);
   }
   if (hooked.note) notes.push(hooked.note);

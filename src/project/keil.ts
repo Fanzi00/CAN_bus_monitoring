@@ -14,6 +14,15 @@ export function readKeilDefines(root: string, target = 'FLASH'): string[] {
   return [];
 }
 
+/** Locate the uvprojx/uvproj that contains the named target. */
+export function findKeilProjectFile(root: string, target = 'FLASH'): string | undefined {
+  const candidates = [...listByExt(root, '.uvprojx'), ...listByExt(root, '.uvproj')];
+  return candidates.find((file) => {
+    const xml = readKeilText(file);
+    return new RegExp(`<TargetName>\\s*${target}\\s*</TargetName>`).test(xml);
+  });
+}
+
 /** Parse `<Define>` of the `<Cads>` block inside the named `<Target>`. */
 export function definesFromKeilXml(xml: string, target = 'FLASH'): string[] {
   const targets = xml.split(/<Target>/).slice(1);
