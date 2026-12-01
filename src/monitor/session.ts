@@ -91,6 +91,7 @@ export class MonitorSession {
     configured: false,
     running: false,
     busy: false,
+    nextTry: 0,
     timer: undefined as NodeJS.Timeout | undefined
   };
   private controlWaiter?: {
@@ -320,7 +321,16 @@ export class MonitorSession {
       if (this.closed || this.snapshot.busy) return;
       this.snapshot.busy = true;
       try {
-        if (!this.snapshot.configured) await this.configureSnapshot();
+        if (!this.snapshot.configured) {
+          if (Date.now() < this.snapshot.nextTry) return;
+          try {
+            await this.configureSnapshot();
+          } catch (err) {
+            // 配置失败后稍等再试，避免高频 BEGIN 抢占 0x7F0 的接收槽位。
+            this.snapshot.nextTry = Date.now() + 2000;
+            throw err;
+          }
+        }
         this.primeSnapshotCache(await this.readSnapshotSample());
         this.snapshotFailures = 0;
       } catch (err) {
@@ -346,6 +356,7 @@ export class MonitorSession {
     this.snapshot.running = false;
     this.snapshot.key = '';
     this.snapshot.configured = false;
+    this.snapshot.nextTry = 0;
     this.snapshotFailures = 0;
     this.snapshotBuffers.clear();
   }

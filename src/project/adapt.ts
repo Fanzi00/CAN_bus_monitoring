@@ -229,16 +229,32 @@ async function locateMainC(root: string): Promise<string | undefined> {
 
 export async function findElf(root: string): Promise<string | undefined> {
   const patterns = ['FLASH/*.axf', 'build/**/*.axf', 'Objects/*.axf', '**/*.axf'];
+  const seen = new Set<string>();
+  const candidates: string[] = [];
   for (const pattern of patterns) {
     const files = await vscode.workspace.findFiles(
       pattern,
       '**/{.git,node_modules,out}/**',
       50
     );
-    const hit = files
-      .filter((uri) => uri.fsPath.toLowerCase().endsWith('.axf') && !uri.fsPath.toLowerCase().endsWith('.axf.bak'))
-      .sort((a, b) => a.fsPath.localeCompare(b.fsPath))[0];
-    if (hit) return hit.fsPath;
+    for (const uri of files) {
+      const file = uri.fsPath;
+      if (!file.toLowerCase().endsWith('.axf') || file.toLowerCase().endsWith('.axf.bak')) continue;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      candidates.push(file);
+    }
+  }
+  // 同一个工程里往往同时存在 Keil 与 EIDE 的输出目录，取最新生成的那个才与刚烧录的固件对应。
+  if (candidates.length) {
+    candidates.sort((a, b) => {
+      try {
+        return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs;
+      } catch {
+        return 0;
+      }
+    });
+    return candidates[0];
   }
   const fallback = vscode.workspace.getConfiguration('canMonitor').get<string>('elfPath', '');
   if (fallback) {
