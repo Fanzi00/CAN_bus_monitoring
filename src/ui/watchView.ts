@@ -34,10 +34,13 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
   private readonly values = new Map<string, string>();
   private timer?: NodeJS.Timeout;
   private busy = false;
+  // 输入框打开期间暂停刷新树：部分宿主（Trae）会在树刷新时清空输入内容。
+  private inputBusy = false;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
-    private readonly registry: MonitorRegistry
+    private readonly registry: MonitorRegistry,
+    private readonly log: (message: string) => void = () => undefined
   ) {
     const saved = context.workspaceState.get<string[]>(STORAGE_KEY, []);
     this.expressions = Array.isArray(saved) ? saved.slice() : [];
@@ -182,12 +185,17 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       }
       session.syncSnapshotEntries(table);
       const list = Array.from(targets.values()).slice(0, MAX_REFRESH);
+      let changed = false;
       await Promise.all(
         list.map(async (node) => {
-          this.values.set(node.path, await formatNodeValue(node, session));
+          const text = await formatNodeValue(node, session);
+          if (this.values.get(node.path) !== text) {
+            this.values.set(node.path, text);
+            changed = true;
+          }
         })
       );
-      this.changed.fire(undefined);
+      if (changed && !this.inputBusy) this.changed.fire(undefined);
     } finally {
       this.busy = false;
     }
@@ -195,13 +203,22 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
 
   async addWatch(): Promise<void> {
     const session = this.registry.session;
-    const value = await vscode.window.showInputBox({
-      title: '添加 CAN 监控变量',
-      prompt: session ? '例如 gSysInfo[0].vBps 或 gBDParam[1].vRsv' : '尚未连接目标；仍可先保存表达式',
-      placeHolder: 'gSysInfo[0].vBps',
-      ignoreFocusOut: true
-    });
-    if (!value) return;
+    let value: string | undefined;
+    this.inputBusy = true;
+    try {
+      value = await vscode.window.showInputBox({
+        title: '添加 CAN 监控变量',
+        prompt: session ? '例如 gSysInfo[0].vBps 或 gBDParam[1].vRsv' : '尚未连接目标；仍可先保存表达式',
+        placeHolder: 'gSysInfo[0].vBps',
+        ignoreFocusOut: true
+      });
+    } finally {
+      this.inputBusy = false;
+    }
+    if (!value) {
+      this.log('添加监视变量：输入为空或已取消');
+      return;
+    }
     const expression = value.trim();
     if (!expression || this.expressions.includes(expression)) return;
     if (session) {
@@ -212,8 +229,10 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       }
     }
     this.expressions.push(expression);
-    await this.save();
+    // 先刷新列表再持久化，避免工作区状态写入失败时界面看不到新变量。
     this.rebuild();
+    this.log(`已添加监视变量: ${expression}`);
+    await this.save();
   }
 
   async removeWatch(node?: WatchNode): Promise<void> {

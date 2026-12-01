@@ -35,7 +35,7 @@ export function activate(context: vscode.ExtensionContext): void {
   updateStatus();
   context.subscriptions.push(registry.onDidChange(updateStatus) as unknown as vscode.Disposable);
 
-  const watch = new WatchViewProvider(context, registry);
+  const watch = new WatchViewProvider(context, registry, log);
   const tree = vscode.window.createTreeView('canMonitor.watch', {
     treeDataProvider: watch,
     showCollapseAll: true
