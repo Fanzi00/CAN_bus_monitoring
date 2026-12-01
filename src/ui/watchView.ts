@@ -80,22 +80,24 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       item.iconPath = new vscode.ThemeIcon('error');
     } else {
       const valueKey = element.node?.path ?? element.expression;
-      item.description = this.values.get(valueKey) ?? '';
+      const value = this.values.get(valueKey) ?? '';
       const icon = collapsible !== vscode.TreeItemCollapsibleState.None ? 'symbol-struct' : 'symbol-variable';
+      item.iconPath = new vscode.ThemeIcon(icon);
       const flashing = element.node !== undefined && Date.now() - (this.changedAt.get(valueKey) ?? 0) < FLASH_MS;
       if (flashing) {
-        // 高亮整行标签，并把图标改成醒目颜色，方便一眼看出哪一行刚变过。
-        item.label = { label: element.label, highlights: [[0, element.label.length]] };
-        item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor('charts.yellow'));
+        // 整行高亮：把数值并入标签并高亮全部文字，图标保持原样。
+        const text = value ? `${element.label} = ${value}` : element.label;
+        item.label = { label: text, highlights: [[0, text.length]] };
+        item.description = '';
       } else {
-        item.iconPath = new vscode.ThemeIcon(icon);
+        item.description = value;
       }
       const addr = element.node?.addr !== undefined ? `0x${element.node.addr.toString(16).toUpperCase()}` : '';
       item.tooltip = [
         element.isRoot ? `表达式: ${element.expression}` : element.node?.path ?? element.label,
         element.type ? `类型: ${element.type}` : '',
         addr ? `地址: ${addr}` : '',
-        '右键可修改数值'
+        '只读监视，不修改目标内存'
       ]
         .filter(Boolean)
         .join('\n');
