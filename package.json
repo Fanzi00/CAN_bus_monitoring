@@ -2,7 +2,7 @@
   "name": "can-bus-monitor",
   "displayName": "CAN 变量监控",
   "description": "通过 CAN 总线实时监控单片机 RAM 变量，兼容 Keil CAN 监控代理与 EIDE 工程",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "publisher": "kangxu",
   "license": "MIT",
   "engines": {
