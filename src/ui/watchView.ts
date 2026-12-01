@@ -23,8 +23,6 @@ interface WatchNode {
 
 const STORAGE_KEY = 'canMonitor.watchExpressions';
 const MAX_REFRESH = 200;
-/** 数值变化后保持高亮的时长（毫秒）。 */
-const FLASH_MS = 600;
 
 export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<WatchNode | undefined>();
@@ -34,8 +32,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
   private roots: WatchNode[] = [];
   private readonly expanded = new Map<string, VarNode>();
   private readonly values = new Map<string, string>();
-  private readonly changedAt = new Map<string, number>();
-  private flashTimer?: NodeJS.Timeout;
   private timer?: NodeJS.Timeout;
   private busy = false;
   // 输入框打开期间暂停刷新树：部分宿主（Trae）会在树刷新时清空输入内容。
@@ -83,15 +79,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       const value = this.values.get(valueKey) ?? '';
       const icon = collapsible !== vscode.TreeItemCollapsibleState.None ? 'symbol-struct' : 'symbol-variable';
       item.iconPath = new vscode.ThemeIcon(icon);
-      const flashing = element.node !== undefined && Date.now() - (this.changedAt.get(valueKey) ?? 0) < FLASH_MS;
-      if (flashing) {
-        // 整行高亮：把数值并入标签并高亮全部文字，图标保持原样。
-        const text = value ? `${element.label} = ${value}` : element.label;
-        item.label = { label: text, highlights: [[0, text.length]] };
-        item.description = '';
-      } else {
-        item.description = value;
-      }
+      item.description = value ? `= ${value}` : '';
       const addr = element.node?.addr !== undefined ? `0x${element.node.addr.toString(16).toUpperCase()}` : '';
       item.tooltip = [
         element.isRoot ? `表达式: ${element.expression}` : element.node?.path ?? element.label,
@@ -204,21 +192,13 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       await Promise.all(
         list.map(async (node) => {
           const text = await formatNodeValue(node, session);
-          const previous = this.values.get(node.path);
-          if (previous !== text) {
+          if (this.values.get(node.path) !== text) {
             this.values.set(node.path, text);
             changed = true;
-            // 首次取得值不算变化，避免连接后整列表闪一遍。
-            if (previous !== undefined) this.changedAt.set(node.path, Date.now());
           }
         })
       );
       if (changed && !this.inputBusy) this.changed.fire(undefined);
-      if (changed) this.scheduleFlashEnd();
-      const now = Date.now();
-      for (const [key, at] of this.changedAt) {
-        if (now - at >= FLASH_MS) this.changedAt.delete(key);
-      }
     } finally {
       this.busy = false;
     }
@@ -263,7 +243,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     const expression = node.isRoot ? node.expression : node.expression.split(/[.\[]/)[0];
     this.expressions = this.expressions.filter((e) => e !== expression);
     this.values.clear();
-    this.changedAt.clear();
     this.expanded.clear();
     await this.save();
     this.rebuild();
@@ -275,7 +254,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     if (ok !== '清空') return;
     this.expressions = [];
     this.values.clear();
-    this.changedAt.clear();
     this.expanded.clear();
     await this.save();
     this.rebuild();
@@ -283,16 +261,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
 
   private async save(): Promise<void> {
     await this.context.workspaceState.update(STORAGE_KEY, this.expressions);
-  }
-
-  /** 高亮到期后重绘一次，把已经恢复正常的行还原。 */
-  private scheduleFlashEnd(): void {
-    if (this.flashTimer) return;
-    this.flashTimer = setTimeout(() => {
-      this.flashTimer = undefined;
-      if (!this.inputBusy) this.changed.fire(undefined);
-    }, FLASH_MS + 60);
-    this.flashTimer.unref?.();
   }
 
   private restartTimer(): void {
@@ -304,7 +272,6 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
 
   dispose(): void {
     if (this.timer) clearInterval(this.timer);
-    if (this.flashTimer) clearTimeout(this.flashTimer);
     this.changed.dispose();
   }
 }

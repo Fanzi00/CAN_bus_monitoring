@@ -126,9 +126,8 @@ function formatBase(type: TypeInfo, data: Buffer, bitSize?: number, bitOffset = 
   if (encoding === 0x01) return hex(decodeInteger(data, false));
   if (encoding === 0x08 || encoding === 0x06) {
     if (data.length === 1) {
-      const value = encoding === 0x06 ? data.readInt8(0) : data.readUInt8(0);
-      const ch = value >= 32 && value < 127 ? String.fromCharCode(value) : '.';
-      return `'${ch}' (${value})`;
+      // 单字节字符不再附上 'x' 形式，直接显示数值，避免把占位点号误当成分隔符。
+      return String(encoding === 0x06 ? data.readInt8(0) : data.readUInt8(0));
     }
   }
   const signed = encoding === 0x05 || encoding === 0x06;
