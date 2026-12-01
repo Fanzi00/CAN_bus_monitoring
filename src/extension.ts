@@ -7,8 +7,9 @@ import { adaptProject, findElf, pickWorkspaceFolder } from './project/adapt';
 import { diagnoseAdapter } from './project/diagnose';
 import { downloadFirmware } from './project/download';
 import { WatchViewProvider } from './ui/watchView';
+import { readValues, startApiServer, statusOf } from './api/server';
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext): Record<string, unknown> {
   const output = vscode.window.createOutputChannel('CAN 变量监控');
   context.subscriptions.push(output);
 
@@ -42,6 +43,45 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   watch.attach(tree);
   context.subscriptions.push(tree, watch);
+
+  const connectTarget = async (): Promise<void> => {
+    if (registry.session) return;
+    try {
+      const folder = pickWorkspaceFolder();
+      if (!folder) {
+        void vscode.window.showErrorMessage('CAN 监控: 请先打开工程文件夹。');
+        return;
+      }
+      const elf = await findElf(folder.uri.fsPath);
+      if (!elf) {
+        void vscode.window.showErrorMessage('CAN 监控: 未找到 AXF/ELF 文件，请先编译或设置 canMonitor.elfPath。');
+        return;
+      }
+      const symbols = DwarfSymbols.load(fs.readFileSync(elf));
+      const session = await MonitorSession.connect(symbols, {
+        adapter: 'gcan',
+        bitrate: 250000,
+        channel: 0,
+        deviceType: 0,
+        timeoutMs: 1000,
+        pollIntervalMs: vscode.workspace.getConfiguration('canMonitor').get<number>('pollIntervalMs', 200),
+        log
+      });
+      registry.setSession(session);
+      log(`已连接目标，AXF: ${elf}，全局变量 ${symbols.globals.length} 个`);
+    } catch (err) {
+      const error = err as Error;
+      log(`连接失败: ${error.stack ?? error.message}`);
+      output.show(true);
+      void vscode.window.showErrorMessage(`CAN 连接失败: ${error.message}`);
+    }
+  };
+
+  const disconnectTarget = async (): Promise<void> => {
+    const session = registry.session;
+    registry.setSession(undefined);
+    if (session) await session.close();
+  };
 
   context.subscriptions.push(
     vscode.commands.registerCommand('canMonitor.adapt', async () => {
@@ -88,41 +128,9 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.commands.executeCommand('canMonitor.watch.focus');
         return;
       }
-      try {
-        const folder = pickWorkspaceFolder();
-        if (!folder) {
-          void vscode.window.showErrorMessage('CAN 监控: 请先打开工程文件夹。');
-          return;
-        }
-        const elf = await findElf(folder.uri.fsPath);
-        if (!elf) {
-          void vscode.window.showErrorMessage('CAN 监控: 未找到 AXF/ELF 文件，请先编译或设置 canMonitor.elfPath。');
-          return;
-        }
-        const symbols = DwarfSymbols.load(fs.readFileSync(elf));
-        const session = await MonitorSession.connect(symbols, {
-          adapter: 'gcan',
-          bitrate: 250000,
-          channel: 0,
-          deviceType: 0,
-          timeoutMs: 1000,
-          pollIntervalMs: vscode.workspace.getConfiguration('canMonitor').get<number>('pollIntervalMs', 200),
-          log
-        });
-        registry.setSession(session);
-        log(`已连接目标，AXF: ${elf}，全局变量 ${symbols.globals.length} 个`);
-      } catch (err) {
-        const error = err as Error;
-        log(`连接失败: ${error.stack ?? error.message}`);
-        output.show(true);
-        void vscode.window.showErrorMessage(`CAN 连接失败: ${error.message}`);
-      }
+      await connectTarget();
     }),
-    vscode.commands.registerCommand('canMonitor.disconnect', async () => {
-      const session = registry.session;
-      registry.setSession(undefined);
-      if (session) await session.close();
-    }),
+    vscode.commands.registerCommand('canMonitor.disconnect', () => disconnectTarget()),
     vscode.commands.registerCommand('canMonitor.startDebug', async () => {
       if (vscode.debug.activeDebugSession?.type === 'can-monitor') {
         void vscode.commands.executeCommand('canMonitor.watch.focus');
@@ -146,6 +154,9 @@ export function activate(context: vscode.ExtensionContext): void {
       });
     })
   );
+
+  const api = startApiServer({ registry, watch, log, connect: connectTarget, disconnect: disconnectTarget });
+  if (api) context.subscriptions.push(api);
 
   const nativeDir = vscode.Uri.joinPath(context.globalStorageUri, 'native').fsPath;
   const factory: vscode.DebugAdapterDescriptorFactory = {
@@ -195,6 +206,15 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.debug.registerDebugConfigurationProvider('can-monitor', provider));
 
   log('CAN 变量监控扩展已激活');
+
+  return {
+    status: () => statusOf(registry, watch),
+    read: (expressions: string | string[]) =>
+      readValues(registry, Array.isArray(expressions) ? expressions : [expressions]),
+    watch: (expressions: string[]) => watch.setExpressions(expressions),
+    connect: connectTarget,
+    disconnect: disconnectTarget
+  };
 }
 
 function expandPath(value: string, folder?: vscode.WorkspaceFolder): string {

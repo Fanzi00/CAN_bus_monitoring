@@ -2,7 +2,7 @@
   "name": "can-bus-monitor",
   "displayName": "CAN 变量监控",
   "description": "通过 CAN 总线实时监控单片机 RAM 变量，兼容 Keil CAN 监控代理与 EIDE 工程",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "publisher": "kangxu",
   "license": "MIT",
   "engines": {
@@ -354,6 +354,16 @@
           "type": "string",
           "default": "",
           "description": "适配时写入 EIDE 的应用区起始地址，需与 Keil/CAN 下载的 Boot 布局一致；留空则保持 eide.yml 原值"
+        },
+        "canMonitor.apiEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "启用本地 HTTP API（仅监听 127.0.0.1，默认关闭）。开启后 AI/脚本可通过 http://127.0.0.1:8760 读取和监视变量"
+        },
+        "canMonitor.apiPort": {
+          "type": "number",
+          "default": 8760,
+          "description": "本地 HTTP API 端口（仅在 apiEnabled 为 true 时生效）"
         },
         "canMonitor.downloaderPath": {
           "type": "string",

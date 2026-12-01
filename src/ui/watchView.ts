@@ -23,10 +23,25 @@ interface WatchNode {
 
 const STORAGE_KEY = 'canMonitor.watchExpressions';
 const MAX_REFRESH = 200;
+const MAX_CHANGE_LOG = 1000;
+
+export interface ValueChange {
+  seq: number;
+  expression: string;
+  from: string;
+  to: string;
+  time: number;
+}
 
 export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<WatchNode | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
+
+  private readonly changeEmitter = new vscode.EventEmitter<ValueChange>();
+  /** 供 API 使用：任意监视值变化时触发。 */
+  readonly onDidChangeValue = this.changeEmitter.event;
+  private changeSeq = 0;
+  private readonly changeLog: ValueChange[] = [];
 
   private expressions: string[] = [];
   private roots: WatchNode[] = [];
@@ -192,9 +207,11 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
       await Promise.all(
         list.map(async (node) => {
           const text = await formatNodeValue(node, session);
-          if (this.values.get(node.path) !== text) {
+          const previous = this.values.get(node.path);
+          if (previous !== text) {
             this.values.set(node.path, text);
             changed = true;
+            if (previous !== undefined) this.recordChange(node.path, previous, text);
           }
         })
       );
@@ -259,6 +276,74 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
     this.rebuild();
   }
 
+  /** 当前监视表达式列表（供 API 使用）。 */
+  get watchExpressions(): string[] {
+    return this.expressions.slice();
+  }
+
+  /** 整体替换监视列表，供 API/AI 批量设置。 */
+  async setExpressions(list: string[]): Promise<void> {
+    const next = Array.from(new Set(list.map((item) => item.trim()).filter(Boolean)));
+    this.expressions = next;
+    this.values.clear();
+    this.expanded.clear();
+    this.rebuild();
+    await this.save();
+    this.log(`监视列表已更新: ${next.join(', ') || '(空)'}`);
+  }
+
+  /** 根表达式的当前值快照（供 API 使用）。 */
+  currentValues(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const root of this.roots) {
+      if (!root.node) continue;
+      const value = this.values.get(root.node.path);
+      if (value !== undefined) out[root.expression] = value;
+    }
+    return out;
+  }
+
+  get changeSequence(): number {
+    return this.changeSeq;
+  }
+
+  changesSince(seq: number): ValueChange[] {
+    return this.changeLog.filter((change) => change.seq > seq);
+  }
+
+  /** 长轮询等待新的变化；timeoutMs 内无变化则返回空数组。 */
+  waitForChanges(since: number, timeoutMs: number): Promise<ValueChange[]> {
+    const immediate = this.changesSince(since);
+    if (immediate.length || timeoutMs <= 0) return Promise.resolve(immediate);
+    return new Promise<ValueChange[]>((resolve) => {
+      let done = false;
+      let quiet: NodeJS.Timeout | undefined;
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (): void => {
+        if (done) return;
+        done = true;
+        if (quiet) clearTimeout(quiet);
+        if (timer) clearTimeout(timer);
+        sub.dispose();
+        resolve(this.changesSince(since));
+      };
+      const sub = this.onDidChangeValue(() => {
+        if (done) return;
+        if (quiet) clearTimeout(quiet);
+        quiet = setTimeout(finish, 50);
+      });
+      timer = setTimeout(finish, timeoutMs);
+      timer.unref?.();
+    });
+  }
+
+  private recordChange(expression: string, from: string, to: string): void {
+    const change: ValueChange = { seq: ++this.changeSeq, expression, from, to, time: Date.now() };
+    this.changeLog.push(change);
+    if (this.changeLog.length > MAX_CHANGE_LOG) this.changeLog.splice(0, this.changeLog.length - MAX_CHANGE_LOG);
+    this.changeEmitter.fire(change);
+  }
+
   private async save(): Promise<void> {
     await this.context.workspaceState.update(STORAGE_KEY, this.expressions);
   }
@@ -272,6 +357,7 @@ export class WatchViewProvider implements vscode.TreeDataProvider<WatchNode>, vs
 
   dispose(): void {
     if (this.timer) clearInterval(this.timer);
+    this.changeEmitter.dispose();
     this.changed.dispose();
   }
 }

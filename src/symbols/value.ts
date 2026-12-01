@@ -127,9 +127,8 @@ function formatBase(type: TypeInfo, data: Buffer, bitSize?: number, bitOffset = 
   if (encoding === 0x08 || encoding === 0x06) {
     if (data.length === 1) {
       const value = encoding === 0x06 ? data.readInt8(0) : data.readUInt8(0);
-      // 可打印字符同时给出字符和码值；不可打印只显示数值，避免点号占位造成误解。
-      if (value < 32 || value >= 127) return String(value);
-      const ch = String.fromCharCode(value);
+      // 可打印字符显示字符本身；不可打印字节显示为空格占位，码值放在括号里。
+      const ch = value >= 32 && value < 127 ? String.fromCharCode(value) : ' ';
       return `'${ch === "'" || ch === '\\' ? `\\${ch}` : ch}' (${value})`;
     }
   }
